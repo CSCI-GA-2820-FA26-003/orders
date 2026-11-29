@@ -206,6 +206,53 @@ To inspect a failed deployment, use `kubectl --context k3d-nyu-devops describe p
 To remove the local cluster, run `make cluster-rm`. This also removes its database
 storage; create a fresh cluster with `make cluster` before deploying again.
 
+## CD Pipeline on OpenShift
+
+The Tekton pipeline is defined in `.tekton/`. Each teammate adds one task to
+`.tekton/pipeline.yaml` in its own story, so the pipeline grows from clone to
+lint, tests, build, deploy and BDD tests.
+
+| File | Purpose |
+|------|---------|
+| `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
+| `.tekton/workspace.yaml` | The `pipeline-pvc` claim for the shared workspace |
+
+The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
+the `openshift-pipelines` namespace, through the cluster resolver.
+
+Apply the pipeline to your own OpenShift project and start it on `master`:
+
+```bash
+oc create serviceaccount pipeline
+oc apply -f .tekton/workspace.yaml
+oc apply -f .tekton/pipeline.yaml
+FS_GROUP=$(oc get namespace "$(oc project -q)" \
+    -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
+printf 'securityContext:\n  fsGroup: %s\n' "$FS_GROUP" > /tmp/pod-template.yaml
+tkn pipeline start cd-pipeline \
+    -p GIT_REPO=https://github.com/CSCI-GA-2820-FA26-003/orders.git \
+    -p GIT_REF=master \
+    -w name=pipeline-workspace,claimName=pipeline-pvc \
+    --pod-template /tmp/pod-template.yaml \
+    --showlog
+```
+
+Two Developer Sandbox details make the first run work:
+
+* Pipeline runs use the `pipeline` service account, which a new Sandbox project
+  does not have, so create it once.
+* `git-clone` runs as a non-root user and cannot write to a new, root-owned
+  volume. Setting `fsGroup` to the first group in the project's allowed range
+  makes the workspace writable. A fixed value such as `65532` is rejected by the
+  project's security constraints, so read the value from the namespace as above.
+  The trigger in #109 needs the same `fsGroup` in its PipelineRun.
+
+The `clone` task reports the commit it checked out in its `COMMIT` result.
+
+To add your task, apply the current files, build your task in the OpenShift
+Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
+(`uid`, `resourceVersion`, `creationTimestamp`, `managedFields` and `status`).
+
 ## Running the Tests
 
 > **Warning:** the tests delete every Order and Item in the database they connect
@@ -635,6 +682,7 @@ The project contains the following:
 .flaskenv           - Environment variables to configure Flask
 .gitattributes      - File to fix Windows CRLF issues
 .devcontainer/      - Folder with support for VSCode Remote Containers
+.tekton/            - Tekton CD pipeline and workspace for OpenShift
 dot-env-example     - copy to .env to use environment variables
 Pipfile             - Pipenv list of Python libraries required by your code
 
