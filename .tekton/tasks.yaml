@@ -1,0 +1,26 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-lint
+spec:
+  description: Run the same flake8 and pylint checks as CI on the cloned Orders source.
+  workspaces:
+    - name: source
+      description: Shared workspace containing the cloned repository
+  steps:
+    - name: lint
+      image: quay.io/rofrano/python:3.12-slim
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/bin/sh
+        set -eu
+
+        # Keep dependencies private to this task so lint can run alongside tests.
+        python -m venv /tmp/orders-lint-venv
+        /tmp/orders-lint-venv/bin/python -m pip install --no-cache-dir pipenv
+        /tmp/orders-lint-venv/bin/python -m pipenv requirements --dev > /tmp/orders-lint-requirements.txt
+        /tmp/orders-lint-venv/bin/python -m pip install --no-cache-dir -r /tmp/orders-lint-requirements.txt
+
+        /tmp/orders-lint-venv/bin/flake8 service tests --count --select=E9,F63,F7,F82 --show-source --statistics
+        /tmp/orders-lint-venv/bin/flake8 service tests --count --max-complexity=10 --max-line-length=127 --statistics
+        /tmp/orders-lint-venv/bin/pylint service tests --max-line-length=127
