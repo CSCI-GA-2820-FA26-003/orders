@@ -1,6 +1,5 @@
-"""Selenium steps for cancellation; REST calls only prepare fulfilled fixtures."""
+"""Selenium steps for cancellation using the admin page."""
 
-import requests
 from behave import given, when, then  # pylint: disable=no-name-in-module
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -133,19 +132,27 @@ def step_cancellation_disabled(context):
 
 
 def set_cancellation_fixture_status(context, order_status):
-    """Prepare a fixture with a status that cannot be set through this page."""
-    orders_url = context.driver.execute_script("return ORDERS_URL")
-    response = requests.put(
-        f"{context.base_url}{orders_url}/{context.cancel_order_id}",
-        json={"customer_id": int(context.cancel_original_details["customer_id"]), "status": order_status},
-        timeout=context.wait_seconds,
-    )
-    assert response.status_code == 200, response.text
+    """Update the order in another tab, preserving the original tab's state."""
+    original_tab = context.driver.current_window_handle
+    context.driver.switch_to.new_window("tab")
+    try:
+        context.driver.get(context.base_url)
+        lookup = context.driver.find_element(By.ID, "lookup_order_id")
+        lookup.send_keys(context.cancel_order_id)
+        context.driver.find_element(By.ID, "lookup_button").click()
+        cancellation_notice(context, f"Found order {context.cancel_order_id}", "alert-success")
+        Select(context.driver.find_element(By.ID, "update_status")).select_by_value(order_status)
+        context.driver.find_element(By.ID, "update_button").click()
+        cancellation_notice(context, f"Order {context.cancel_order_id} updated", "alert-success")
+        assert context.driver.find_element(By.ID, "order_detail_status").text == order_status
+    finally:
+        context.driver.close()
+        context.driver.switch_to.window(original_tab)
 
 
 @given('I have opened a "{order_status}" order for cancellation')
 def step_open_fulfilled_order(context, order_status):
-    """Use the API only to prepare a fulfilled fixture, then look it up on the page."""
+    """Prepare a fulfilled fixture in the browser, then look it up again."""
     step_open_cancellable_order(context)
     set_cancellation_fixture_status(context, order_status)
     step_reopen_cancelled_order(context)
