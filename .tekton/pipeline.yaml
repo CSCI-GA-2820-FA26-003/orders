@@ -15,6 +15,9 @@ spec:
       description: The branch, tag or commit to build
       type: string
       default: master
+    - name: BASE_URL
+      description: Public OpenShift Route URL for the deployed Orders service
+      type: string
   workspaces:
     - name: pipeline-workspace
       description: Shared workspace that holds the cloned source code
@@ -44,6 +47,17 @@ spec:
         - clone
       taskRef:
         name: orders-lint
+      workspaces:
+        - name: source
+          workspace: pipeline-workspace
+    - name: behave
+      runAfter:
+        - deploy
+      taskRef:
+        name: orders-behave
+      params:
+        - name: BASE_URL
+          value: $(params.BASE_URL)
       workspaces:
         - name: source
           workspace: pipeline-workspace
