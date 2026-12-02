@@ -11,12 +11,15 @@ Scenario: Get an order ID after creating an order
     Given I am on the Orders admin page
     When I submit the details for a new order
     Then I see a creation confirmation and the new order ID
+    And the create form is empty
 
 Scenario: Forget the customer ID
     Given I am on the Orders admin page
-    When I submit a new order without a customer ID
+    When I fill in the details for a new order
+    And I submit a new order without a customer ID
     Then I see a message explaining what is wrong
     And no order ID is shown
+    And my item details are still in the create form
 
 Scenario: Pressing Create twice sends one order
     Given I am on the Orders admin page
