@@ -1,6 +1,5 @@
-"""Selenium steps for status filtering; REST calls only prepare and clean up fixtures."""
+"""Selenium steps for status filtering, including browser-only fixtures."""
 
-import requests
 from behave import given, when, then  # pylint: disable=no-name-in-module
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -14,22 +13,43 @@ def wait_for_search(context):
 
 
 def remove_fixture(context, order_id):
-    """Remove only the order created by this scenario."""
-    response = requests.delete(f"{context.base_url}/api/orders/{order_id}", timeout=context.wait_seconds)
-    assert response.status_code == 204, response.text
+    """Remove only this scenario's order using the admin page."""
+    context.driver.get(context.base_url)
+    lookup = context.driver.find_element(By.ID, "lookup_order_id")
+    lookup.send_keys(str(order_id))
+    context.driver.find_element(By.ID, "lookup_button").click()
+    WebDriverWait(context.driver, context.wait_seconds).until(
+        lambda driver: driver.find_element(By.ID, "order_detail_id").text == str(order_id)
+    )
+    context.driver.find_element(By.ID, "delete_button").click()
+    WebDriverWait(context.driver, context.wait_seconds).until(
+        lambda driver: f"Order {order_id} deleted" in driver.find_element(By.ID, "flash_message").text
+    )
 
 
 def create_fixture(context, order_status):
-    """Create a known status without depending on existing orders."""
-    response = requests.post(
-        f"{context.base_url}/api/orders",
-        json={"customer_id": 8501, "status": order_status},
-        timeout=context.wait_seconds,
+    """Create and, if needed, update an order through the admin page."""
+    context.driver.get(context.base_url)
+    context.driver.find_element(By.ID, "create_customer_id").send_keys("8501")
+    context.driver.find_element(By.ID, "create_button").click()
+    WebDriverWait(context.driver, context.wait_seconds).until(
+        lambda driver: driver.find_element(By.ID, "created_order_id").text.isdigit()
     )
-    assert response.status_code == 201, response.text
-    order = response.json()
-    context.add_cleanup(remove_fixture, context, order["id"])
-    return order["id"]
+    order_id = int(context.driver.find_element(By.ID, "created_order_id").text)
+    context.add_cleanup(remove_fixture, context, order_id)
+    if order_status != "NEW":
+        lookup = context.driver.find_element(By.ID, "lookup_order_id")
+        lookup.send_keys(str(order_id))
+        context.driver.find_element(By.ID, "lookup_button").click()
+        WebDriverWait(context.driver, context.wait_seconds).until(
+            lambda driver: driver.find_element(By.ID, "order_detail_id").text == str(order_id)
+        )
+        Select(context.driver.find_element(By.ID, "update_status")).select_by_value(order_status)
+        context.driver.find_element(By.ID, "update_button").click()
+        WebDriverWait(context.driver, context.wait_seconds).until(
+            lambda driver: driver.find_element(By.ID, "order_detail_status").text == order_status
+        )
+    return order_id
 
 
 @given("there is a pending order and an order with a different status")
