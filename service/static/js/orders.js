@@ -82,6 +82,7 @@ document.getElementById("create_form").addEventListener("submit", async (event) 
     const order = await sendRequest(ORDERS_URL, "POST", buildNewOrder());
     document.getElementById("created_order_id").textContent = order.id;
     createdOrder.hidden = false;
+    document.getElementById("create_form").reset();
     showMessage("success", "Order created");
   } catch (error) {
     showMessage("danger", error.message);

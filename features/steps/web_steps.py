@@ -107,6 +107,22 @@ def step_see_error_message(context):
     wait_for_message(context, "alert-danger", "customer_id")
 
 
+@then("the create form is empty")
+def step_create_form_empty(context):
+    """Check that all four fields are ready for another order."""
+    for field in NEW_ORDER:
+        element = context.driver.find_element(By.ID, f"create_{field}")
+        assert element.get_property("value") == "", field
+
+
+@then("my item details are still in the create form")
+def step_item_details_preserved(context):
+    """Check that the rejected order can be corrected without retyping its item."""
+    for field in ("product_id", "quantity", "unit_price"):
+        element = context.driver.find_element(By.ID, f"create_{field}")
+        assert element.get_property("value") == NEW_ORDER[field], field
+
+
 @then("no order ID is shown")
 def step_no_order_id(context):
     """Check that no new order ID is visible"""
