@@ -24,3 +24,36 @@ spec:
         /tmp/orders-lint-venv/bin/flake8 service tests --count --select=E9,F63,F7,F82 --show-source --statistics
         /tmp/orders-lint-venv/bin/flake8 service tests --count --max-complexity=10 --max-line-length=127 --statistics
         /tmp/orders-lint-venv/bin/pylint service tests --max-line-length=127
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-behave
+spec:
+  description: Run browser-based BDD scenarios against the deployed Orders Route.
+  params:
+    - name: BASE_URL
+      description: Public OpenShift Route URL for the deployed Orders service
+      type: string
+  workspaces:
+    - name: source
+      description: Shared workspace containing the cloned repository
+  steps:
+    - name: behave
+      image: quay.io/rofrano/pipeline-selenium:sp26
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: BASE_URL
+          value: $(params.BASE_URL)
+      script: |
+        #!/bin/sh
+        set -eu
+        : "${BASE_URL:?BASE_URL must be the Orders Route URL}"
+
+        # Install locked dependencies outside the shared source workspace.
+        python -m venv /tmp/orders-behave-venv
+        /tmp/orders-behave-venv/bin/python -m pip install --no-cache-dir pipenv
+        /tmp/orders-behave-venv/bin/python -m pipenv requirements --dev > /tmp/orders-behave-requirements.txt
+        /tmp/orders-behave-venv/bin/python -m pip install --no-cache-dir -r /tmp/orders-behave-requirements.txt
+
+        /tmp/orders-behave-venv/bin/behave features/

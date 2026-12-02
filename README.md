@@ -217,7 +217,7 @@ lint, tests, build, deploy and BDD tests.
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
 | `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
-| `.tekton/tasks.yaml` | Custom tasks, starting with `orders-lint` |
+| `.tekton/tasks.yaml` | Custom tasks, including `orders-lint` and `orders-behave` |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
@@ -228,9 +228,11 @@ Apply the pipeline to your own OpenShift project and start it on `master`:
 oc create serviceaccount pipeline
 oc apply -f .tekton/tasks.yaml
 oc apply -f .tekton/pipeline.yaml
+: "${BASE_URL:?Set BASE_URL to the Orders OpenShift Route URL}"
 FS_GROUP=$(oc get namespace "$(oc project -q)" \
     -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
-RUN=$(sed "s/FS_GROUP/$FS_GROUP/" .tekton/pipelinerun.yaml | oc create -f - -o name)
+RUN=$(sed -e "s/FS_GROUP/$FS_GROUP/" -e "s|ROUTE_URL|$BASE_URL|" \
+    .tekton/pipelinerun.yaml | oc create -f - -o name)
 tkn pipelinerun logs -f "${RUN##*/}"
 ```
 
@@ -257,6 +259,12 @@ After cloning, `lint` installs the locked development dependencies in its own
 temporary virtual environment and runs the same flake8 and pylint commands as
 CI. Any failed check fails the task and stops the pipeline. The unit test task
 can depend on `clone` independently, so it will run in parallel with `lint`.
+
+Set `BASE_URL` to the full public Orders Route URL (without a trailing slash)
+before starting a run. After `deploy` succeeds, `behave` runs the scenarios in
+`features/` against that URL using Chrome and its matching driver. A failed
+scenario fails the pipeline. The trigger in #109 must pass the same `BASE_URL`
+value to its PipelineRun.
 
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
