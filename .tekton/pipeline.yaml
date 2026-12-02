@@ -39,3 +39,11 @@ spec:
       workspaces:
         - name: output
           workspace: pipeline-workspace
+    - name: lint
+      runAfter:
+        - clone
+      taskRef:
+        name: orders-lint
+      workspaces:
+        - name: source
+          workspace: pipeline-workspace
