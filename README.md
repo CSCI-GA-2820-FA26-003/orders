@@ -206,6 +206,56 @@ To inspect a failed deployment, use `kubectl --context k3d-nyu-devops describe p
 To remove the local cluster, run `make cluster-rm`. This also removes its database
 storage; create a fresh cluster with `make cluster` before deploying again.
 
+## CD Pipeline on OpenShift
+
+The Tekton pipeline is defined in `.tekton/`. Each teammate adds one task to
+`.tekton/pipeline.yaml` in its own story, so the pipeline grows from clone to
+lint, tests, build, deploy and BDD tests.
+
+| File | Purpose |
+|------|---------|
+| `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
+| `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
+| `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
+
+The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
+the `openshift-pipelines` namespace, through the cluster resolver.
+
+Apply the pipeline to your own OpenShift project and start it on `master`:
+
+```bash
+oc create serviceaccount pipeline
+oc apply -f .tekton/pipeline.yaml
+FS_GROUP=$(oc get namespace "$(oc project -q)" \
+    -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
+RUN=$(sed "s/FS_GROUP/$FS_GROUP/" .tekton/pipelinerun.yaml | oc create -f - -o name)
+tkn pipelinerun logs -f "${RUN##*/}"
+```
+
+Two Developer Sandbox details make the first run work:
+
+* Pipeline runs use the `pipeline` service account, which a new Sandbox project
+  does not have, so create it once.
+* `git-clone` runs as a non-root user and cannot write to a new, root-owned
+  volume. Setting `fsGroup` to the first group in the project's allowed range
+  makes the workspace writable. A fixed value such as `65532` is rejected by the
+  project's security constraints, so read the value from the namespace as above.
+  The trigger in #109 needs the same `fsGroup` in its PipelineRun.
+
+Each run creates its own volume from `volumeClaimTemplate`, so overlapping runs
+do not share a checkout, while the tasks inside one run still do. The trigger in
+#109 should use the same workspace binding. A run's volume is deleted together
+with the run, so remove old runs with `tkn pipelinerun delete --keep 2`.
+
+To build another branch, tag or commit, change `GIT_REF` in
+`.tekton/pipelinerun.yaml` before creating the run.
+
+The `clone` task reports the commit it checked out in its `COMMIT` result.
+
+To add your task, apply the current files, build your task in the OpenShift
+Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
+(`uid`, `resourceVersion`, `creationTimestamp`, `managedFields` and `status`).
+
 ## Running the Tests
 
 > **Warning:** the tests delete every Order and Item in the database they connect
@@ -635,6 +685,7 @@ The project contains the following:
 .flaskenv           - Environment variables to configure Flask
 .gitattributes      - File to fix Windows CRLF issues
 .devcontainer/      - Folder with support for VSCode Remote Containers
+.tekton/            - Tekton CD pipeline and workspace for OpenShift
 dot-env-example     - copy to .env to use environment variables
 Pipfile             - Pipenv list of Python libraries required by your code
 

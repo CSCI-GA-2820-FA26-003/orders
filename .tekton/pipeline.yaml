@@ -1,0 +1,41 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: cd-pipeline
+spec:
+  description: >-
+    Continuous delivery pipeline for the Orders service. Each task is added by
+    its own story: clone, lint, tests, build, deploy and BDD tests.
+  params:
+    - name: GIT_REPO
+      description: The URL of the Orders repository
+      type: string
+      default: https://github.com/CSCI-GA-2820-FA26-003/orders.git
+    - name: GIT_REF
+      description: The branch, tag or commit to build
+      type: string
+      default: master
+  workspaces:
+    - name: pipeline-workspace
+      description: Shared workspace that holds the cloned source code
+  tasks:
+    - name: clone
+      taskRef:
+        resolver: cluster
+        params:
+          - name: kind
+            value: task
+          - name: name
+            value: git-clone
+          - name: namespace
+            value: openshift-pipelines
+      params:
+        - name: URL
+          value: $(params.GIT_REPO)
+        - name: REVISION
+          value: $(params.GIT_REF)
+        - name: DELETE_EXISTING
+          value: "true"
+      workspaces:
+        - name: output
+          workspace: pipeline-workspace
