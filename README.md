@@ -215,7 +215,8 @@ lint, tests, build, deploy and BDD tests.
 | File | Purpose |
 |------|---------|
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
-| `.tekton/workspace.yaml` | The `pipeline-pvc` claim for the shared workspace |
+| `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
+| `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
@@ -224,17 +225,11 @@ Apply the pipeline to your own OpenShift project and start it on `master`:
 
 ```bash
 oc create serviceaccount pipeline
-oc apply -f .tekton/workspace.yaml
 oc apply -f .tekton/pipeline.yaml
 FS_GROUP=$(oc get namespace "$(oc project -q)" \
     -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
-printf 'securityContext:\n  fsGroup: %s\n' "$FS_GROUP" > /tmp/pod-template.yaml
-tkn pipeline start cd-pipeline \
-    -p GIT_REPO=https://github.com/CSCI-GA-2820-FA26-003/orders.git \
-    -p GIT_REF=master \
-    -w name=pipeline-workspace,claimName=pipeline-pvc \
-    --pod-template /tmp/pod-template.yaml \
-    --showlog
+RUN=$(sed "s/FS_GROUP/$FS_GROUP/" .tekton/pipelinerun.yaml | oc create -f - -o name)
+tkn pipelinerun logs -f "${RUN##*/}"
 ```
 
 Two Developer Sandbox details make the first run work:
@@ -246,6 +241,14 @@ Two Developer Sandbox details make the first run work:
   makes the workspace writable. A fixed value such as `65532` is rejected by the
   project's security constraints, so read the value from the namespace as above.
   The trigger in #109 needs the same `fsGroup` in its PipelineRun.
+
+Each run creates its own volume from `volumeClaimTemplate`, so overlapping runs
+do not share a checkout, while the tasks inside one run still do. The trigger in
+#109 should use the same workspace binding. A run's volume is deleted together
+with the run, so remove old runs with `tkn pipelinerun delete --keep 2`.
+
+To build another branch, tag or commit, change `GIT_REF` in
+`.tekton/pipelinerun.yaml` before creating the run.
 
 The `clone` task reports the commit it checked out in its `COMMIT` result.
 

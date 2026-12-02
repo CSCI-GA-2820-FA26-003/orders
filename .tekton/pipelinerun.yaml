@@ -1,0 +1,30 @@
+# Create this with the sed command in the README, which replaces FS_GROUP.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: cd-pipeline-run-
+spec:
+  pipelineRef:
+    name: cd-pipeline
+  params:
+    - name: GIT_REPO
+      value: https://github.com/CSCI-GA-2820-FA26-003/orders.git
+    - name: GIT_REF
+      value: master
+  taskRunTemplate:
+    serviceAccountName: pipeline
+    podTemplate:
+      securityContext:
+        fsGroup: FS_GROUP
+  workspaces:
+    # Each run gets its own volume, so overlapping runs cannot delete each
+    # other's checkout.
+    - name: pipeline-workspace
+      volumeClaimTemplate:
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 500Mi
+          volumeMode: Filesystem
