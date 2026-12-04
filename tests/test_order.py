@@ -135,9 +135,11 @@ class TestOrder(TestCase):
     @patch("service.models.db.session.commit")
     def test_add_order_failed(self, exception_mock):
         """It should not Create an Order on database error"""
-        exception_mock.side_effect = Exception()
+        exception_mock.side_effect = Exception("database detail [SQL: INSERT INTO order]")
         order = OrderFactory()
-        self.assertRaises(DataValidationError, order.create)
+        with self.assertRaises(DataValidationError) as caught:
+            order.create()
+        self.assertEqual(str(caught.exception), "Unable to create record")
 
     def test_read_an_order(self):
         """It should Read an Order"""
