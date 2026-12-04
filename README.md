@@ -361,12 +361,11 @@ statuses and clean up their own orders afterward. Empty-result and service-error
 scenarios simulate a single list response in the browser, then restore real
 requests. Run the tests against a test database.
 
-The **Find orders** panel loads all orders when the admin page opens. Select a
-status and click **Filter** to send `GET /api/orders?status=<status>`. **Pending (NEW)**
-uses the existing `NEW` status; it does not introduce a new API status. Choose
-**All statuses** and click **Filter**, or click **Clear filter**, to reload
-`GET /api/orders` without a status parameter. Empty results and request failures are
-shown in the panel, and a failed search clears stale results and allows a retry.
+The **Find orders** panel loads all orders when the admin page opens. Enter a
+positive integer **Customer ID**, select an **Order status**, or use both, then
+click **Filter**. **Pending (NEW)** uses the API's `NEW` status. **Clear filter**
+resets both controls and reloads all orders. The panel shows validation errors,
+request failures, and **No orders found.** when the search returns no matches.
 
 The CI build runs these Selenium scenarios against its PostgreSQL test database
 after the unit tests, using Chromium and its matching driver.
