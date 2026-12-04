@@ -73,3 +73,14 @@ Scenario: Remove only the order entered by mistake
     When I delete the first order
     Then I cannot find the first order by ID
     And I can still find the second order by ID
+
+Scenario: Cancelling the delete confirmation keeps the order
+    Given I have opened an existing order on the admin page
+    When I click Delete and cancel the confirmation
+    Then the order is still shown
+    And the order still exists in the service
+
+Scenario: Accepting the delete confirmation deletes the order
+    Given I have opened an existing order on the admin page
+    When I click Delete and accept the confirmation
+    Then I see that the order was deleted

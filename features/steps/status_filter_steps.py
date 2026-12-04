@@ -4,6 +4,7 @@ from secrets import randbelow
 
 from behave import given, when, then  # pylint: disable=no-name-in-module
 from selenium.webdriver.common.by import By
+from selenium.webdriver.support import expected_conditions
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
@@ -24,6 +25,7 @@ def remove_fixture(context, order_id):
         lambda driver: driver.find_element(By.ID, "order_detail_id").text == str(order_id)
     )
     context.driver.find_element(By.ID, "delete_button").click()
+    WebDriverWait(context.driver, context.wait_seconds).until(expected_conditions.alert_is_present()).accept()
     WebDriverWait(context.driver, context.wait_seconds).until(
         lambda driver: f"Order {order_id} deleted" in driver.find_element(By.ID, "flash_message").text
     )
