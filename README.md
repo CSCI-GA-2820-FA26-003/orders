@@ -217,7 +217,7 @@ lint, tests, build, deploy and BDD tests.
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
 | `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
-| `.tekton/tasks.yaml` | Custom tasks, starting with `orders-lint` |
+| `.tekton/tasks.yaml` | Custom lint, unit test, and OpenShift deploy tasks |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
@@ -225,19 +225,24 @@ the `openshift-pipelines` namespace, through the cluster resolver.
 Apply the pipeline to your own OpenShift project and start it on `master`:
 
 ```bash
-oc create serviceaccount pipeline
+oc get serviceaccount pipeline || oc create serviceaccount pipeline
+oc policy add-role-to-user edit -z pipeline
 oc apply -f .tekton/tasks.yaml
 oc apply -f .tekton/pipeline.yaml
-FS_GROUP=$(oc get namespace "$(oc project -q)" \
+PROJECT=$(oc project -q)
+FS_GROUP=$(oc get namespace "$PROJECT" \
     -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
-RUN=$(sed "s/FS_GROUP/$FS_GROUP/" .tekton/pipelinerun.yaml | oc create -f - -o name)
+RUN=$(sed -e "s/FS_GROUP/$FS_GROUP/" -e "s/ORDERS_PROJECT/$PROJECT/" \
+    .tekton/pipelinerun.yaml | oc create -f - -o name)
 tkn pipelinerun logs -f "${RUN##*/}"
 ```
 
 Two Developer Sandbox details make the first run work:
 
-* Pipeline runs use the `pipeline` service account, which a new Sandbox project
-  does not have, so create it once.
+* Pipeline runs use the `pipeline` service account. It needs permission to push
+  images to the project's internal registry and apply and watch the Orders
+  Deployment, Service, and Route. The commands above grant the project
+  `edit` role. The cluster must also permit its managed Buildah task to run.
 * `git-clone` runs as a non-root user and cannot write to a new, root-owned
   volume. Setting `fsGroup` to the first group in the project's allowed range
   makes the workspace writable. A fixed value such as `65532` is rejected by the
@@ -255,8 +260,16 @@ To build another branch, tag or commit, change `GIT_REF` in
 The `clone` task reports the commit it checked out in its `COMMIT` result.
 After cloning, `lint` installs the locked development dependencies in its own
 temporary virtual environment and runs the same flake8 and pylint commands as
-CI. Any failed check fails the task and stops the pipeline. The unit test task
-can depend on `clone` independently, so it will run in parallel with `lint`.
+CI. Unit tests run in parallel with lint against a disposable PostgreSQL sidecar.
+If both pass, the OpenShift Pipelines `buildah` task pushes the image to the
+`IMAGE` repository with the PipelineRun name as its tag.
+
+Deploy applies the Orders Deployment and Service from `k8s/` and the TLS Route
+from `k8s/openshift/`. It uses the pushed image's digest, waits up to five minutes
+for rollout, and checks that the HTTPS route serves the Orders admin page.
+The target project needs a running `postgres` Service and a `postgres-creds`
+Secret with a `database_uri` key before the run. After a successful rollout,
+`oc get route orders` shows the route host.
 
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
