@@ -474,7 +474,8 @@ API routes below.
 
 ### Swagger documentation
 
-Open **<http://localhost:8080/apidocs>** for the interactive Swagger UI, or fetch
+Open **<http://localhost:8080/apidocs/>** for the interactive Swagger UI
+(`/apidocs` without the slash redirects there), or fetch
 `GET /api/swagger.json` for the OpenAPI 2.0 specification. Use the service's actual
 host and port when running it elsewhere. The admin page remains at `GET /`.
 
