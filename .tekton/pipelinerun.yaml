@@ -1,4 +1,4 @@
-# Create this with the sed command in the README, which replaces FS_GROUP.
+# Create this with the sed command in the README to fill in the project settings.
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -11,6 +11,8 @@ spec:
       value: https://github.com/CSCI-GA-2820-FA26-003/orders.git
     - name: GIT_REF
       value: master
+    - name: IMAGE
+      value: image-registry.openshift-image-registry.svc:5000/ORDERS_PROJECT/orders
   taskRunTemplate:
     serviceAccountName: pipeline
     podTemplate:

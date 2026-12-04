@@ -24,3 +24,116 @@ spec:
         /tmp/orders-lint-venv/bin/flake8 service tests --count --select=E9,F63,F7,F82 --show-source --statistics
         /tmp/orders-lint-venv/bin/flake8 service tests --count --max-complexity=10 --max-line-length=127 --statistics
         /tmp/orders-lint-venv/bin/pylint service tests --max-line-length=127
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-tests
+spec:
+  workspaces:
+    - name: source
+  sidecars:
+    - name: postgres
+      image: postgres:15
+      env:
+        - name: POSTGRES_PASSWORD
+          value: orders-test
+        - name: POSTGRES_DB
+          value: testdb
+        - name: PGDATA
+          value: /tmp/orders-test-postgres
+  steps:
+    - name: pytest
+      image: quay.io/rofrano/python:3.12-slim
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: DATABASE_URI
+          value: postgresql+psycopg://postgres:orders-test@127.0.0.1:5432/testdb
+        - name: RETRY_COUNT
+          value: "1"
+        - name: COVERAGE_FILE
+          value: /tmp/orders-test.coverage
+      script: |
+        #!/bin/sh
+        set -eu
+
+        python -m venv /tmp/orders-test-venv
+        PATH="/tmp/orders-test-venv/bin:$PATH"
+        export PATH
+        python -m pip install --no-cache-dir pipenv
+        pipenv requirements --dev > /tmp/orders-test-requirements.txt
+        python -m pip install --no-cache-dir -r /tmp/orders-test-requirements.txt
+
+        python - <<'PY'
+        import os
+        import time
+
+        import psycopg
+
+        uri = os.environ["DATABASE_URI"].replace("postgresql+psycopg://", "postgresql://", 1)
+        for attempt in range(30):
+            try:
+                with psycopg.connect(uri, connect_timeout=2):
+                    break
+            except psycopg.OperationalError:
+                if attempt == 29:
+                    raise
+                time.sleep(2)
+        PY
+
+        pytest --pspec --cov=service --cov-fail-under=95 --disable-warnings \
+          -o cache_dir=/tmp/orders-pytest-cache
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-deploy
+spec:
+  params:
+    - name: IMAGE
+      description: Exact Orders image reference from the build task, including its digest
+      type: string
+  results:
+    - name: BASE_URL
+      description: HTTPS URL of the verified Orders admin page
+  workspaces:
+    - name: source
+      readOnly: true
+  steps:
+    - name: apply-and-rollout
+      image: registry.redhat.io/openshift4/ose-cli:latest
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: ORDERS_IMAGE
+          value: $(params.IMAGE)
+      script: |
+        #!/bin/sh
+        set -eu
+
+        oc set image --local -f k8s/deployment.yaml "orders=$ORDERS_IMAGE" \
+          -o yaml > /tmp/orders-deployment.yaml
+        oc apply -f k8s/service.yaml -f /tmp/orders-deployment.yaml -f k8s/openshift/route.yaml
+        oc rollout status deployment/orders --timeout=5m
+        deployed_image=$(oc get deployment/orders -o 'jsonpath={.spec.template.spec.containers[?(@.name=="orders")].image}')
+        if [ "$deployed_image" != "$ORDERS_IMAGE" ]; then
+          echo "Expected $ORDERS_IMAGE but deployment uses $deployed_image" >&2
+          exit 1
+        fi
+
+        host=$(oc get route/orders -o jsonpath='{.spec.host}')
+        test -n "$host"
+        printf 'https://%s' "$host" > "$(results.BASE_URL.path)"
+    - name: check-admin-page
+      image: docker.io/curlimages/curl:8.14.1
+      env:
+        - name: BASE_URL_PATH
+          value: $(results.BASE_URL.path)
+      script: |
+        #!/bin/sh
+        set -eu
+
+        base_url=$(cat "$BASE_URL_PATH")
+        curl --fail --silent --show-error --retry 12 --retry-all-errors \
+          --retry-delay 5 --retry-max-time 90 --max-time 10 \
+          "$base_url/" -o /tmp/orders-admin.html
+        grep -Fq '<title>Orders Admin</title>' /tmp/orders-admin.html
