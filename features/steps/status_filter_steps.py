@@ -1,4 +1,6 @@
-"""Selenium steps for status filtering, including browser-only fixtures."""
+"""Selenium steps for order filtering, including browser-only fixtures."""
+
+from secrets import randbelow
 
 from behave import given, when, then  # pylint: disable=no-name-in-module
 from selenium.webdriver.common.by import By
@@ -27,10 +29,10 @@ def remove_fixture(context, order_id):
     )
 
 
-def create_fixture(context, order_status):
+def create_fixture(context, order_status, customer_id=8501):
     """Create and, if needed, update an order through the admin page."""
     context.driver.get(context.base_url)
-    context.driver.find_element(By.ID, "create_customer_id").send_keys("8501")
+    context.driver.find_element(By.ID, "create_customer_id").send_keys(str(customer_id))
     context.driver.find_element(By.ID, "create_button").click()
     WebDriverWait(context.driver, context.wait_seconds).until(
         lambda driver: driver.find_element(By.ID, "created_order_id").text.isdigit()
@@ -94,6 +96,8 @@ def step_clear_status(context):
 def result_ids(context):
     """Read IDs from their own cells so partial numeric matches cannot pass."""
     wait_for_search(context)
+    if not context.driver.find_element(By.ID, "orders_table").is_displayed():
+        return set()
     return {
         int(cell.text)
         for cell in context.driver.find_elements(By.CSS_SELECTOR, "#order_results td.order-id")
@@ -184,3 +188,57 @@ def step_search_error(context):
     """The failure is visible and the old list cannot be mistaken for a result."""
     assert "Search unavailable" in context.driver.find_element(By.ID, "status_filter_message").text
     assert not result_ids(context)
+
+
+@given("two customers have orders with overlapping statuses")
+def step_prepare_customer_orders(context):
+    """Create three orders through the admin page."""
+    context.customer_id = 1_000_000_000 + 2 * randbelow(500_000_000)
+    context.customer_pending_id = create_fixture(context, "NEW", context.customer_id)
+    context.customer_shipped_id = create_fixture(context, "SHIPPED", context.customer_id)
+    other_customer_pending_id = create_fixture(context, "NEW", context.customer_id + 1)
+    context.driver.get(context.base_url)
+    context.unfiltered_ids = result_ids(context)
+    assert {context.customer_pending_id, context.customer_shipped_id, other_customer_pending_id} <= context.unfiltered_ids
+
+
+@when("I filter orders by the first customer")
+def step_filter_customer(context):
+    """Submit the first customer's ID using the search form."""
+    step_submit_customer(context, str(context.customer_id))
+
+
+@when('I filter orders by the customer ID "{customer_id}"')
+def step_submit_customer(context, customer_id):
+    """Enter the customer filter and wait for the rendered results."""
+    wait_for_search(context)
+    field = context.driver.find_element(By.ID, "filter_customer_id")
+    field.clear()
+    field.send_keys(customer_id)
+    context.driver.find_element(By.ID, "filter_button").click()
+    wait_for_search(context)
+
+
+@then("I see only the first customer's orders")
+def step_customer_results(context):
+    assert result_ids(context) == {context.customer_pending_id, context.customer_shipped_id}
+
+
+@then("I see only the first customer's pending order")
+def step_combined_results(context):
+    assert result_ids(context) == {context.customer_pending_id}
+
+
+@then("I see a customer ID validation error without stale results")
+def step_invalid_customer(context):
+    message = context.driver.find_element(By.ID, "status_filter_message")
+    assert "Enter a Customer ID" in message.text
+    assert context.driver.find_element(By.ID, "filter_customer_id").get_attribute("aria-invalid") == "true"
+    assert not result_ids(context)
+
+
+@then("both filters are cleared and the full list is restored")
+def step_customer_clear(context):
+    assert context.driver.find_element(By.ID, "filter_customer_id").get_attribute("value") == ""
+    step_all_selected(context)
+    assert result_ids(context) == context.unfiltered_ids

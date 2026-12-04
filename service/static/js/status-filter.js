@@ -2,6 +2,7 @@
 
 (() => {
   const form = document.getElementById("status_filter_form");
+  const customerInput = document.getElementById("filter_customer_id");
   const statusSelect = document.getElementById("filter_status");
   const filterButton = document.getElementById("filter_button");
   const clearButton = document.getElementById("clear_status_filter");
@@ -9,10 +10,25 @@
   const table = document.getElementById("orders_table");
   const rows = document.getElementById("filtered_orders");
   const message = document.getElementById("status_filter_message");
+  const controls = [customerInput, statusSelect, filterButton, clearButton];
 
-  /** Fetches the selected status, or omits the parameter to restore the full list. */
+  /** Fetches orders matching the populated filters. */
   async function loadOrders() {
+    const customerId = customerInput.value.trim();
+    rows.replaceChildren();
+    table.hidden = true;
+    customerInput.removeAttribute("aria-invalid");
+    if (customerId && (!/^\d+$/.test(customerId) || Number(customerId) < 1 || Number(customerId) > 2147483647)) {
+      customerInput.setAttribute("aria-invalid", "true");
+      message.className = "alert alert-danger";
+      message.textContent = "Enter a Customer ID from 1 to 2147483647.";
+      return;
+    }
+
     const parameters = new URLSearchParams();
+    if (customerId) {
+      parameters.set("customer_id", String(Number(customerId)));
+    }
     if (statusSelect.value) {
       parameters.set("status", statusSelect.value);
     }
@@ -20,10 +36,8 @@
     const url = query ? `${ORDERS_URL}?${query}` : ORDERS_URL;
 
     // Lock the controls while loading so an older response cannot replace a newer search.
-    [statusSelect, filterButton, clearButton].forEach((control) => { control.disabled = true; });
+    controls.forEach((control) => { control.disabled = true; });
     results.setAttribute("aria-busy", "true");
-    rows.replaceChildren();
-    table.hidden = true;
     message.className = "alert alert-info";
     message.textContent = "Loading orders...";
 
@@ -62,7 +76,7 @@
       message.textContent = error.message;
     } finally {
       results.setAttribute("aria-busy", "false");
-      [statusSelect, filterButton, clearButton].forEach((control) => { control.disabled = false; });
+      controls.forEach((control) => { control.disabled = false; });
     }
   }
 
@@ -72,6 +86,7 @@
   });
 
   clearButton.addEventListener("click", () => {
+    customerInput.value = "";
     statusSelect.value = "";
     loadOrders();
   });
