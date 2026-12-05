@@ -48,7 +48,7 @@ api = OrdersApi(
     description="Manage orders and their items, including filtering and cancellation.",
     default="orders",
     default_label="Order and item operations",
-    doc="/apidocs",
+    doc="/apidocs/",
 )
 
 
