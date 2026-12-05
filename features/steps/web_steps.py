@@ -248,6 +248,13 @@ def answer_delete_confirmation(context, order_id, accept=True):
         alert.dismiss()
 
 
+def wait_for_lookup(context):
+    """Wait until the lookup request has finished and Look up is usable again"""
+    WebDriverWait(context.driver, context.wait_seconds).until(
+        lambda driver: driver.find_element(By.ID, "lookup_button").is_enabled()
+    )
+
+
 def wait_for_message(context, css_class, text):
     """Wait for the page to show a message with this style and text"""
     wait = WebDriverWait(context.driver, context.wait_seconds)
@@ -329,8 +336,21 @@ def step_second_order_found(context):
 @when("I click Delete and cancel the confirmation")
 def step_delete_and_dismiss(context):
     """Press Delete, then choose Cancel in the browser dialog"""
+    context.driver.execute_script(
+        """
+        const realFetch = window.fetch;
+        window.deleteRequests = 0;
+        window.fetch = (url, options = {}) => {
+            if ((options.method || "GET") === "DELETE") {
+                window.deleteRequests += 1;
+            }
+            return realFetch(url, options);
+        };
+        """
+    )
     context.driver.find_element(By.ID, "delete_button").click()
     answer_delete_confirmation(context, context.order_id, accept=False)
+    assert context.driver.execute_script("return window.deleteRequests") == 0
 
 
 @when("I click Delete and accept the confirmation")
@@ -353,6 +373,7 @@ def step_order_still_shown(context):
 def step_order_still_exists(context):
     """Looking the order up again still finds it"""
     look_up(context, context.order_id)
+    wait_for_lookup(context)
     wait_for_message(context, "alert-success", f"Found order {context.order_id}")
     assert detail_text(context, "order_detail_id") == str(context.order_id)
 
@@ -363,4 +384,5 @@ def step_order_deleted(context):
     wait_for_message(context, "alert-success", f"Order {context.order_id} deleted")
     step_details_hidden(context)
     look_up(context, context.order_id)
+    wait_for_lookup(context)
     wait_for_message(context, "alert-danger", f"Order with id [{context.order_id}] was not found")
