@@ -249,6 +249,9 @@ document.getElementById("delete_button").addEventListener("click", async () => {
   }
 
   const orderId = selectedOrder.id;
+  if (!window.confirm(`Delete order ${orderId}? This cannot be undone.`)) {
+    return;
+  }
   orderPending = true;
   updateOrderControls();
   try {

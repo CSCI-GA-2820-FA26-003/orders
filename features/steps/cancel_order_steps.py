@@ -240,6 +240,8 @@ def step_try_competing_order_actions(context, action):
         } else if (action === "cancel") {
             document.getElementById("cancel_button").click();
         } else {
+            // The confirmation dialog is covered by its own scenarios.
+            window.confirm = () => true;
             document.getElementById("delete_button").click();
         }
         window.orderActionControlsLocked = ["lookup_button", "update_button", "cancel_button", "delete_button"]
