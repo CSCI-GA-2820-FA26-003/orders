@@ -216,7 +216,7 @@ lint, tests, build, deploy and BDD tests.
 |------|---------|
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
-| `.tekton/workspace.yaml` | The shared `pipeline-pvc` claim, not used by the example run |
+| `.tekton/workspace.yaml` | The `pipeline-pvc` claim from the course template, not used by any run |
 | `.tekton/tasks.yaml` | Custom lint, unit test, and OpenShift deploy tasks |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
@@ -251,19 +251,18 @@ oc exec postgres-0 -- pg_isready -U postgres -d orders
 runs the container with a random user ID. This works because `PGDATA` points to
 a subdirectory of the volume, which the project's `fsGroup` makes writable.
 
-Create the shared pipeline workspace claim:
+Create the `pipeline-pvc` workspace claim from the course template:
 
 ```bash
 oc apply -f .tekton/workspace.yaml
 oc get pvc pipeline-pvc
 ```
 
+No pipeline run uses this claim. The example `.tekton/pipelinerun.yaml` and the
+webhook trigger in #109 both get a new volume for each run from
+`volumeClaimTemplate`, as described under [Run the pipeline](#run-the-pipeline).
 On clusters whose storage class uses `WaitForFirstConsumer` (the Developer
-Sandbox does), the claim shows `Pending` until a pod mounts it. That is
-expected. It becomes `Bound` when the first PipelineRun that binds
-`pipeline-workspace` to `pipeline-pvc` starts, such as the webhook trigger in #109.
-The example `.tekton/pipelinerun.yaml` creates its own volume, so it does not
-bind this claim.
+Sandbox does), an unused claim stays `Pending`. That is expected.
 
 The Orders route is defined in
 [k8s/openshift/route.yaml](k8s/openshift/route.yaml). It is an edge TLS route
@@ -318,8 +317,11 @@ Two Developer Sandbox details make the first run work:
 
 Each run creates its own volume from `volumeClaimTemplate`, so overlapping runs
 do not share a checkout, while the tasks inside one run still do. The trigger in
-#109 should use the same workspace binding. A run's volume is deleted together
-with the run, so remove old runs with `tkn pipelinerun delete --keep 2`.
+#109 should bind `pipeline-workspace` with the same `volumeClaimTemplate`, not
+`pipeline-pvc`. The `clone` task sets `DELETE_EXISTING`, so two pushes close
+together on one shared claim would delete each other's checkout. A run's volume
+is deleted together with the run, so remove old runs with
+`tkn pipelinerun delete --keep 2`.
 
 To build another branch, tag or commit, change `GIT_REF` in
 `.tekton/pipelinerun.yaml` before creating the run.
