@@ -33,22 +33,40 @@ NEW_ORDER = {
 }
 
 
-@given("I have created an order on the admin page")
-def step_create_order(context):
-    """Create an order on the page and remember its ID"""
+def fill_order_fields(context, details):
+    """Fill in the create form without submitting it"""
+    for field, value in details.items():
+        element = context.driver.find_element(By.ID, f"create_{field}")
+        element.clear()
+        element.send_keys(value)
+
+
+def create_order(context, details):
+    """Create an order through the page and remember its ID"""
     step_open_admin_page(context)
-    step_submit_new_order(context)
+    fill_order_fields(context, details)
+    context.driver.find_element(By.ID, "create_button").click()
     step_see_confirmation_and_id(context)
     context.order_id = context.driver.find_element(By.ID, "created_order_id").text
+
+
+@given("I have created an order on the admin page")
+def step_create_order(context):
+    """Create the default order for the scenario"""
+    create_order(context, NEW_ORDER)
+
+
+@given('I have created an order for customer "{customer_id}" with quantity "{quantity}" at "{unit_price}"')
+def step_create_list_order(context, customer_id, quantity, unit_price):
+    """Create a specific order to look for in the full list"""
+    details = {**NEW_ORDER, "customer_id": customer_id, "quantity": quantity, "unit_price": unit_price}
+    create_order(context, details)
 
 
 @when("I fill in the details for a new order")
 def step_fill_new_order(context):
     """Fill in the order and its item without submitting the form"""
-    for field, value in NEW_ORDER.items():
-        element = context.driver.find_element(By.ID, f"create_{field}")
-        element.clear()
-        element.send_keys(value)
+    fill_order_fields(context, NEW_ORDER)
 
 
 @when("I submit the details for a new order")
@@ -135,17 +153,28 @@ def step_list_orders(context):
     context.driver.find_element(By.ID, "list_button").click()
 
 
-@then("I see both order IDs and their statuses in the results")
-def step_check_list_orders(context):
-    """Find both newly created orders in their own rows"""
+def listed_order_rows(context):
+    """Read the rows after the full list has loaded"""
     wait_for_message(context, "alert-success", "Orders loaded")
     rows = context.driver.find_elements(By.CSS_SELECTOR, "#list_rows tr")
-    visible_orders = [
+    return [
         tuple(cell.text for cell in row.find_elements(By.TAG_NAME, "td"))
         for row in rows
     ]
+
+
+@then("I see both order IDs and their statuses in the results")
+def step_check_list_orders(context):
+    """Find both newly created orders in their own rows"""
+    visible_orders = [(row[0], row[2]) for row in listed_order_rows(context)]
     assert (context.first_order_id, "NEW") in visible_orders
     assert (context.second_order_id, "NEW") in visible_orders
+
+
+@then('the list shows customer "{customer_id}" and subtotal "{subtotal}" for that order')
+def step_check_customer_and_subtotal(context, customer_id, subtotal):
+    """Check the values in the row for the order this scenario created"""
+    assert (context.order_id, customer_id, "NEW", subtotal) in listed_order_rows(context)
 
 
 @given("I have opened an existing order on the admin page")
@@ -238,6 +267,23 @@ def detail_text(context, element_id):
     return context.driver.find_element(By.ID, element_id).text
 
 
+def answer_delete_confirmation(context, order_id, accept=True):
+    """Check that the browser asks about this order, then accept or dismiss it"""
+    alert = WebDriverWait(context.driver, context.wait_seconds).until(expected_conditions.alert_is_present())
+    assert f"Delete order {order_id}?" in alert.text, alert.text
+    if accept:
+        alert.accept()
+    else:
+        alert.dismiss()
+
+
+def wait_for_lookup(context):
+    """Wait until the lookup request has finished and Look up is usable again"""
+    WebDriverWait(context.driver, context.wait_seconds).until(
+        lambda driver: driver.find_element(By.ID, "lookup_button").is_enabled()
+    )
+
+
 def wait_for_message(context, css_class, text):
     """Wait for the page to show a message with this style and text"""
     wait = WebDriverWait(context.driver, context.wait_seconds)
@@ -296,6 +342,7 @@ def step_delete_first_order(context):
     lookup_field.send_keys(context.second_order_id)
     delete_button = context.driver.find_element(By.ID, "delete_button")
     delete_button.click()
+    answer_delete_confirmation(context, context.first_order_id)
     wait_for_message(context, "alert-success", f"Order {context.first_order_id} deleted")
     step_details_hidden(context)
 
@@ -313,3 +360,58 @@ def step_second_order_found(context):
     look_up(context, context.second_order_id)
     wait_for_message(context, "alert-success", f"Found order {context.second_order_id}")
     assert detail_text(context, "order_detail_id") == context.second_order_id
+
+
+@when("I click Delete and cancel the confirmation")
+def step_delete_and_dismiss(context):
+    """Press Delete, then choose Cancel in the browser dialog"""
+    context.driver.execute_script(
+        """
+        const realFetch = window.fetch;
+        window.deleteRequests = 0;
+        window.fetch = (url, options = {}) => {
+            if ((options.method || "GET") === "DELETE") {
+                window.deleteRequests += 1;
+            }
+            return realFetch(url, options);
+        };
+        """
+    )
+    context.driver.find_element(By.ID, "delete_button").click()
+    answer_delete_confirmation(context, context.order_id, accept=False)
+    assert context.driver.execute_script("return window.deleteRequests") == 0
+
+
+@when("I click Delete and accept the confirmation")
+def step_delete_and_accept(context):
+    """Press Delete, then choose OK in the browser dialog"""
+    context.driver.find_element(By.ID, "delete_button").click()
+    answer_delete_confirmation(context, context.order_id)
+
+
+@then("the order is still shown")
+def step_order_still_shown(context):
+    """The dismissed dialog left the order details and controls in place"""
+    assert context.driver.find_element(By.ID, "order_details").is_displayed()
+    assert detail_text(context, "order_detail_id") == str(context.order_id)
+    assert context.driver.find_element(By.ID, "delete_button").is_enabled()
+    assert f"Found order {context.order_id}" in context.driver.find_element(By.ID, "flash_message").text
+
+
+@then("the order still exists in the service")
+def step_order_still_exists(context):
+    """Looking the order up again still finds it"""
+    look_up(context, context.order_id)
+    wait_for_lookup(context)
+    wait_for_message(context, "alert-success", f"Found order {context.order_id}")
+    assert detail_text(context, "order_detail_id") == str(context.order_id)
+
+
+@then("I see that the order was deleted")
+def step_order_deleted(context):
+    """The page reports the deletion and the service no longer has the order"""
+    wait_for_message(context, "alert-success", f"Order {context.order_id} deleted")
+    step_details_hidden(context)
+    look_up(context, context.order_id)
+    wait_for_lookup(context)
+    wait_for_message(context, "alert-danger", f"Order with id [{context.order_id}] was not found")

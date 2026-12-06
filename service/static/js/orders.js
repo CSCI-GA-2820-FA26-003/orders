@@ -105,7 +105,9 @@ document.getElementById("list_button").addEventListener("click", async (event) =
     for (const order of orders) {
       const row = rows.insertRow();
       row.insertCell().textContent = order.id;
+      row.insertCell().textContent = order.customer_id;
       row.insertCell().textContent = order.status;
+      row.insertCell().textContent = formatMoney(order.subtotal);
     }
     results.hidden = orders.length === 0;
     showMessage("success", orders.length === 0 ? "No orders found" : "Orders loaded");
@@ -249,6 +251,9 @@ document.getElementById("delete_button").addEventListener("click", async () => {
   }
 
   const orderId = selectedOrder.id;
+  if (!window.confirm(`Delete order ${orderId}? This cannot be undone.`)) {
+    return;
+  }
   orderPending = true;
   updateOrderControls();
   try {
