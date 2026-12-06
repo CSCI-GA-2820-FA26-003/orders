@@ -603,6 +603,42 @@ class TestOrderService(TestCase):
         self.assertEqual(data["id"], order.id)
         self.assertEqual(data["items"], [])
 
+    def test_out_of_range_ids_in_url(self):
+        """It should treat IDs too large for the database as not found"""
+        order = self._create_orders(1)[0]
+        order_id, item_id = order.id, order.items[0].id
+        too_large = 99999999999999
+        not_found = (
+            ("GET", f"/api/orders/{too_large}", None),
+            ("PUT", f"/api/orders/{too_large}", {"customer_id": 1}),
+            ("PUT", f"/api/orders/{too_large}/cancel", None),
+            ("GET", f"/api/orders/{too_large}/items", None),
+            ("POST", f"/api/orders/{too_large}/items", {"product_id": 1, "quantity": 1, "unit_price": "1.00"}),
+            ("GET", f"/api/orders/{order_id}/items/{too_large}", None),
+            ("PUT", f"/api/orders/{order_id}/items/{too_large}", {"quantity": 2}),
+        )
+        for method, url, body in not_found:
+            with self.subTest(method=method, url=url):
+                resp = self.client.open(url, method=method, json=body)
+                self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+                self.assertEqual(resp.get_json()["error"], "Not Found")
+                self.assertNotIn("SQL", resp.get_json()["message"])
+
+        for url in (f"/api/orders/{too_large}", f"/api/orders/{order_id}/items/{too_large}"):
+            with self.subTest(method="DELETE", url=url):
+                resp = self.client.delete(url)
+                self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        db.session.remove()
+        self.assertEqual(Item.find(item_id).order_id, order_id)
+
+    def test_list_orders_with_out_of_range_customer_id(self):
+        """It should reject a customer_id filter too large for the database"""
+        for query in ("customer_id=99999999999999", "customer_id=99999999999999&status=NEW"):
+            with self.subTest(query=query):
+                resp = self.client.get(f"/api/orders?{query}")
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("customer_id is out of range", resp.get_json()["message"])
+
     def test_read_order_not_found(self):
         """It should return a JSON 404 when the Order does not exist"""
         resp = self.client.get("/api/orders/0")
