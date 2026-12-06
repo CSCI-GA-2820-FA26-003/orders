@@ -39,6 +39,11 @@ Scenario: See multiple orders in the full list
     When I list orders without a filter
     Then I see both order IDs and their statuses in the results
 
+Scenario: See the customer ID and subtotal in the full list
+    Given I have created an order for customer "7" with quantity "2" at "5.00"
+    When I list orders without a filter
+    Then the list shows customer "7" and subtotal "10.00" for that order
+
 Scenario: Retrieve the order I entered
     Given I have created an order on the admin page
     When I look up its order ID
