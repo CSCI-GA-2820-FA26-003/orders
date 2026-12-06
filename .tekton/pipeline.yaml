@@ -77,9 +77,17 @@ spec:
       workspaces:
         - name: source
           workspace: pipeline-workspace
-    - name: deploy
+    - name: acquire-deploy-lock
       runAfter:
         - build
+      taskRef:
+        name: orders-acquire-deploy-lock
+      params:
+        - name: RUN_NAME
+          value: $(context.pipelineRun.name)
+    - name: deploy
+      runAfter:
+        - acquire-deploy-lock
       taskRef:
         name: orders-deploy
       params:
@@ -88,3 +96,21 @@ spec:
       workspaces:
         - name: source
           workspace: pipeline-workspace
+    - name: behave
+      runAfter:
+        - deploy
+      taskRef:
+        name: orders-behave
+      params:
+        - name: BASE_URL
+          value: $(tasks.deploy.results.BASE_URL)
+      workspaces:
+        - name: source
+          workspace: pipeline-workspace
+  finally:
+    - name: release-deploy-lock
+      taskRef:
+        name: orders-release-deploy-lock
+      params:
+        - name: RUN_NAME
+          value: $(context.pipelineRun.name)

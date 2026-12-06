@@ -217,7 +217,7 @@ lint, tests, build, deploy and BDD tests.
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
 | `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
-| `.tekton/tasks.yaml` | Custom lint, unit test, and OpenShift deploy tasks |
+| `.tekton/tasks.yaml` | Custom lint, unit test, deploy, and BDD tasks |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
@@ -270,6 +270,22 @@ for rollout, and checks that the HTTPS route serves the Orders admin page.
 The target project needs a running `postgres` Service and a `postgres-creds`
 Secret with a `database_uri` key before the run. After a successful rollout,
 `oc get route orders` shows the route host.
+
+After deployment, `behave` runs the browser scenarios in `features/` against
+the HTTPS Route returned by the deploy task. No Route URL needs to be entered
+in the PipelineRun; a failed scenario fails the pipeline. The trigger in #109
+only needs the example's `GIT_REPO`, `GIT_REF`, and `IMAGE` parameters; deploy
+passes its verified Route URL directly to the BDD task.
+
+Runs targeting this project share one Route. After build, `acquire-deploy-lock`
+waits for a project-scoped ConfigMap lock; the lock remains held through deploy
+and BDD, and a `finally` task releases it even when either task fails. Builds
+can still run concurrently. Do not deploy to the same Route outside this
+pipeline while a run holds the lock. If a run is forcibly deleted or cancelled
+without running its final task, inspect `oc get configmap
+orders-deploy-bdd-lock -o yaml` and the holder's PipelineRun before manually
+deleting a stale lock. Verify the deploy-and-BDD sequence with two overlapping
+PipelineRuns on the team OpenShift cluster before relying on this queue.
 
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata

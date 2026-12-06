@@ -137,3 +137,102 @@ spec:
           --retry-delay 5 --retry-max-time 90 --max-time 10 \
           "$base_url/" -o /tmp/orders-admin.html
         grep -Fq '<title>Orders Admin</title>' /tmp/orders-admin.html
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-acquire-deploy-lock
+spec:
+  description: Queue deployment and BDD for the shared Route in this project.
+  params:
+    - name: RUN_NAME
+      type: string
+  steps:
+    - name: acquire
+      image: registry.redhat.io/openshift4/ose-cli:latest
+      env:
+        - name: RUN_NAME
+          value: $(params.RUN_NAME)
+      script: |
+        #!/bin/sh
+        set -eu
+        lock_error="${TMPDIR:-/tmp}/orders-lock-error"
+        attempt=0
+        while [ "$attempt" -lt 360 ]; do
+          if oc create configmap orders-deploy-bdd-lock \
+            --from-literal=holder="$RUN_NAME" >/dev/null 2>"$lock_error"; then
+            exit 0
+          fi
+          if ! grep -Fq '(AlreadyExists)' "$lock_error"; then
+            cat "$lock_error" >&2
+            exit 1
+          fi
+          # The holder may release the lock between create and get.
+          # A missing ConfigMap has no holder, so retry the atomic create.
+          if holder=$(oc get configmap orders-deploy-bdd-lock --ignore-not-found \
+            -o jsonpath='{.data.holder}'); then
+            [ "$holder" = "$RUN_NAME" ] && exit 0
+          else
+            exit 1
+          fi
+          attempt=$((attempt + 1))
+          sleep 5
+        done
+        echo "Timed out waiting for the Orders deployment lock" >&2
+        exit 1
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-release-deploy-lock
+spec:
+  params:
+    - name: RUN_NAME
+      type: string
+  steps:
+    - name: release
+      image: registry.redhat.io/openshift4/ose-cli:latest
+      env:
+        - name: RUN_NAME
+          value: $(params.RUN_NAME)
+      script: |
+        #!/bin/sh
+        set -eu
+        holder=$(oc get configmap orders-deploy-bdd-lock --ignore-not-found \
+          -o jsonpath='{.data.holder}')
+        if [ "$holder" = "$RUN_NAME" ]; then
+          oc delete configmap orders-deploy-bdd-lock --ignore-not-found
+        fi
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-behave
+spec:
+  description: Run browser-based BDD scenarios against the deployed Orders Route.
+  params:
+    - name: BASE_URL
+      description: Public OpenShift Route URL for the deployed Orders service
+      type: string
+  workspaces:
+    - name: source
+      description: Shared workspace containing the cloned repository
+  steps:
+    - name: behave
+      image: quay.io/rofrano/pipeline-selenium:sp26
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: BASE_URL
+          value: $(params.BASE_URL)
+      script: |
+        #!/bin/sh
+        set -eu
+        : "${BASE_URL:?BASE_URL must be the Orders Route URL}"
+
+        # Install locked dependencies outside the shared source workspace.
+        python -m venv /tmp/orders-behave-venv
+        /tmp/orders-behave-venv/bin/python -m pip install --no-cache-dir pipenv
+        /tmp/orders-behave-venv/bin/python -m pipenv requirements --dev > /tmp/orders-behave-requirements.txt
+        /tmp/orders-behave-venv/bin/python -m pip install --no-cache-dir -r /tmp/orders-behave-requirements.txt
+
+        /tmp/orders-behave-venv/bin/behave features/
