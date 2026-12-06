@@ -156,17 +156,23 @@ spec:
       script: |
         #!/bin/sh
         set -eu
+        lock_error="${TMPDIR:-/tmp}/orders-lock-error"
         attempt=0
         while [ "$attempt" -lt 360 ]; do
           if oc create configmap orders-deploy-bdd-lock \
-            --from-literal=holder="$RUN_NAME" >/dev/null 2>/tmp/orders-lock-error; then
+            --from-literal=holder="$RUN_NAME" >/dev/null 2>"$lock_error"; then
             exit 0
           fi
-          if holder=$(oc get configmap orders-deploy-bdd-lock \
+          if ! grep -Fq '(AlreadyExists)' "$lock_error"; then
+            cat "$lock_error" >&2
+            exit 1
+          fi
+          # The holder may release the lock between create and get.
+          # A missing ConfigMap has no holder, so retry the atomic create.
+          if holder=$(oc get configmap orders-deploy-bdd-lock --ignore-not-found \
             -o jsonpath='{.data.holder}'); then
             [ "$holder" = "$RUN_NAME" ] && exit 0
           else
-            cat /tmp/orders-lock-error >&2
             exit 1
           fi
           attempt=$((attempt + 1))
