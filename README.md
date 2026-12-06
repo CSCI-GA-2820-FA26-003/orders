@@ -218,6 +218,7 @@ lint, tests, build, deploy and BDD tests.
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
 | `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
 | `.tekton/tasks.yaml` | Custom lint, unit test, deploy, and BDD tasks |
+| `.tekton/events/` | GitHub push trigger, EventListener, route, and RBAC for #109 |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
@@ -247,11 +248,11 @@ Two Developer Sandbox details make the first run work:
   volume. Setting `fsGroup` to the first group in the project's allowed range
   makes the workspace writable. A fixed value such as `65532` is rejected by the
   project's security constraints, so read the value from the namespace as above.
-  The trigger in #109 needs the same `fsGroup` in its PipelineRun.
+  The webhook-triggered PipelineRun uses the same `fsGroup`.
 
 Each run creates its own volume from `volumeClaimTemplate`, so overlapping runs
-do not share a checkout, while the tasks inside one run still do. The trigger in
-#109 should use the same workspace binding. A run's volume is deleted together
+do not share a checkout, while the tasks inside one run still do. The trigger
+uses the same workspace binding. A run's volume is deleted together
 with the run, so remove old runs with `tkn pipelinerun delete --keep 2`.
 
 To build another branch, tag or commit, change `GIT_REF` in
@@ -273,8 +274,8 @@ Secret with a `database_uri` key before the run. After a successful rollout,
 
 After deployment, `behave` runs the browser scenarios in `features/` against
 the HTTPS Route returned by the deploy task. No Route URL needs to be entered
-in the PipelineRun; a failed scenario fails the pipeline. The trigger in #109
-only needs the example's `GIT_REPO`, `GIT_REF`, and `IMAGE` parameters; deploy
+in the PipelineRun; a failed scenario fails the pipeline. The webhook trigger
+passes `GIT_REPO`, `GIT_REF`, and `IMAGE` to the PipelineRun; deploy
 passes its verified Route URL directly to the BDD task.
 
 Runs targeting this project share one Route. After build, `acquire-deploy-lock`
@@ -286,6 +287,67 @@ without running its final task, inspect `oc get configmap
 orders-deploy-bdd-lock -o yaml` and the holder's PipelineRun before manually
 deleting a stale lock. Verify the deploy-and-BDD sequence with two overlapping
 PipelineRuns on the team OpenShift cluster before relying on this queue.
+
+### GitHub webhook trigger (#109)
+
+The resources in `.tekton/events/` follow the `lab-openshift` EventListener,
+Trigger, TriggerBinding, TriggerTemplate pattern. The GitHub interceptor checks
+the webhook signature and accepts only `push` events. A CEL filter further
+restricts them to this repository's non-deleted `master` branch. The binding
+captures the clone URL, branch ref, and post-push commit SHA. The template uses
+that SHA as `GIT_REF`, so a later push cannot change which commit this run
+builds; the branch ref remains on the PipelineRun as a `git-ref` annotation.
+
+Apply the pipeline and tasks above first. A cluster administrator must apply
+the cluster-scoped RBAC in `rbac.yaml`; a project-only user cannot create its
+`ClusterRole` or `ClusterRoleBinding`. This RBAC limits cluster-wide access to
+reading interceptor definitions and grants webhook-secret access only within
+the Orders project. The listener account is separate from the `pipeline` task
+account. The project must already have the PostgreSQL Service and Secret
+required by the deploy task.
+
+```bash
+PROJECT=$(oc project -q)
+FS_GROUP=$(oc get namespace "$PROJECT" \
+    -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
+test -n "$PROJECT" && test -n "$FS_GROUP"
+sed "s/ORDERS_PROJECT/$PROJECT/g" .tekton/events/rbac.yaml | oc apply -f -
+
+# Enter a random shared secret; configure the identical value in GitHub.
+read -r -s -p 'Webhook secret: ' WEBHOOK_SECRET; echo
+printf '%s' "$WEBHOOK_SECRET" | oc create secret generic github-webhook-secret \
+    --from-file=secretToken=/dev/stdin --dry-run=client -o yaml | oc apply -f -
+
+oc apply -f .tekton/events/trigger_binding.yaml
+sed -e "s/FS_GROUP/$FS_GROUP/g" -e "s/ORDERS_PROJECT/$PROJECT/g" \
+    .tekton/events/trigger_template.yaml | oc apply -f -
+oc apply -f .tekton/events/trigger.yaml
+oc apply -f .tekton/events/event_listener.yaml
+oc wait --for=condition=Ready eventlistener/orders-listener --timeout=120s
+oc rollout status deployment/el-orders-listener --timeout=120s
+oc apply -f .tekton/events/route.yaml
+oc get route orders-listener -o jsonpath='https://{.spec.host}/'
+echo
+```
+
+The repository Admin should open **Settings → Webhooks → Add webhook** for
+`CSCI-GA-2820-FA26-003/orders`, set the displayed HTTPS route as Payload URL,
+choose `application/json`, enter the same webhook secret, select **Just the push
+event**, and keep it active. GitHub sends pushes from every branch; the listener
+rejects all but `master`. The cluster owner and repository Admin can be
+different people. If no teammate has repository Admin access, request it from
+the instructor before this step. Clear the shell variable after entering it:
+`unset WEBHOOK_SECRET`.
+
+To prove the acceptance criteria, merge a real PR into `master` **after** the
+webhook is active. Check the webhook's GitHub Recent Deliveries for a successful
+response, then inspect the newest run with
+`oc get pipelineruns --sort-by=.metadata.creationTimestamp`. Its `GIT_REF`
+parameter must equal the merge commit SHA. The logs from
+`tkn pipelinerun logs -f <run-name>` should show clone, lint and tests, build,
+lock acquisition, deploy, then behave, with lock release in the final task.
+The first GitHub `ping` delivery must not create a run. The filter also rejects
+pushes to other branches and pushes that delete `master`.
 
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata

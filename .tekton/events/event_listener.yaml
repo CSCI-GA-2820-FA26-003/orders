@@ -1,0 +1,8 @@
+apiVersion: triggers.tekton.dev/v1beta1
+kind: EventListener
+metadata:
+  name: orders-listener
+spec:
+  serviceAccountName: orders-trigger
+  triggers:
+    - triggerRef: orders-master-push
