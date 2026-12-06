@@ -274,7 +274,8 @@ Secret with a `database_uri` key before the run. After a successful rollout,
 After deployment, `behave` runs the browser scenarios in `features/` against
 the HTTPS Route returned by the deploy task. No Route URL needs to be entered
 in the PipelineRun; a failed scenario fails the pipeline. The trigger in #109
-can use the same PipelineRun parameters as the example above.
+only needs the example's `GIT_REPO`, `GIT_REF`, and `IMAGE` parameters; deploy
+passes its verified Route URL directly to the BDD task.
 
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
