@@ -353,5 +353,7 @@ def step_list_contains_cancelled_order(context):
     """The recently merged list UI must include the cancellation's persisted status."""
     cancellation_notice(context, "Orders loaded", "alert-success")
     rows = context.driver.find_elements(By.CSS_SELECTOR, "#list_rows tr")
-    visible = [tuple(cell.text for cell in row.find_elements(By.TAG_NAME, "td")) for row in rows]
+    cells = [[cell.text for cell in row.find_elements(By.TAG_NAME, "td")] for row in rows]
+    # Columns: Order ID, Customer ID, Status, Subtotal
+    visible = [(row[0], row[2]) for row in cells]
     assert (context.cancel_order_id, "CANCELLED") in visible
