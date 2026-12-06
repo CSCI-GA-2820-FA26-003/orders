@@ -147,6 +147,9 @@ class OrderCollection(Resource):
             try:
                 customer_id = int(customer_id)
             except ValueError:
+                if customer_id.lstrip("+-").isdigit():
+                    # Python refuses to convert more than 4300 digits
+                    abort(status.HTTP_400_BAD_REQUEST, description="customer_id is out of range")
                 abort(
                     status.HTTP_400_BAD_REQUEST,
                     description=f"customer_id must be an integer, not [{customer_id}]",

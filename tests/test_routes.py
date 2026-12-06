@@ -631,9 +631,26 @@ class TestOrderService(TestCase):
         db.session.remove()
         self.assertEqual(Item.find(item_id).order_id, order_id)
 
+    def test_very_long_ids_in_url(self):
+        """It should treat IDs longer than Python converts to int as not found"""
+        order = self._create_orders(1)[0]
+        too_long = "9" * 5000
+        for url in (f"/api/orders/{too_long}", f"/api/orders/{order.id}/items/{too_long}"):
+            with self.subTest(url=url[:40]):
+                resp = self.client.get(url)
+                self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+                self.assertIn(too_long, resp.get_json()["message"])
+                resp = self.client.delete(url)
+                self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+
     def test_list_orders_with_out_of_range_customer_id(self):
         """It should reject a customer_id filter too large for the database"""
-        for query in ("customer_id=99999999999999", "customer_id=99999999999999&status=NEW"):
+        too_long = "9" * 5000
+        for query in (
+            "customer_id=99999999999999",
+            "customer_id=99999999999999&status=NEW",
+            f"customer_id={too_long}",
+        ):
             with self.subTest(query=query):
                 resp = self.client.get(f"/api/orders?{query}")
                 self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)

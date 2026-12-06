@@ -50,7 +50,10 @@ def create_app():
     # Initialize Plugins
     # pylint: disable=import-outside-toplevel
     from service.models import db
+    from service.common.converters import DatabaseIdConverter
     db.init_app(app)
+    # Route IDs too long for int() are treated as missing records, not errors
+    app.url_map.converters["int"] = DatabaseIdConverter
 
     with app.app_context():
         # Dependencies require we import the routes AFTER the Flask app is created
