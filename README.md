@@ -216,11 +216,78 @@ lint, tests, build, deploy and BDD tests.
 |------|---------|
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
-| `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
+| `.tekton/workspace.yaml` | The shared `pipeline-pvc` claim, not used by the example run |
 | `.tekton/tasks.yaml` | Custom lint, unit test, and OpenShift deploy tasks |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
+
+### Prepare the OpenShift project
+
+One teammate owns the team's OpenShift cluster. The GitHub webhook and the
+public Orders route both point to it. To set up the same thing on your own
+cluster, such as a Red Hat Developer Sandbox, do these steps once per project.
+
+Log in with the token from the console's **Copy login command** menu, then
+select the project that the pipeline deploys to:
+
+```bash
+oc login --token=<token> --server=<api-url>
+oc project <project>
+```
+
+Deploy PostgreSQL from [k8s/postgres/](k8s/postgres/). This creates the
+`postgres-creds` Secret, the headless `postgres` Service, and a one-replica
+StatefulSet with a 1Gi volume. The Orders Deployment reads its `DATABASE_URI`
+from the Secret and waits for this Service before it starts:
+
+```bash
+oc apply -f k8s/postgres/
+oc rollout status statefulset/postgres --timeout=5m
+oc exec postgres-0 -- pg_isready -U postgres -d orders
+```
+
+`pg_isready` reports `accepting connections` when the database is up. OpenShift
+runs the container with a random user ID. This works because `PGDATA` points to
+a subdirectory of the volume, which the project's `fsGroup` makes writable.
+
+Create the shared pipeline workspace claim:
+
+```bash
+oc apply -f .tekton/workspace.yaml
+oc get pvc pipeline-pvc
+```
+
+On clusters whose storage class uses `WaitForFirstConsumer` (the Developer
+Sandbox does), the claim shows `Pending` until a pod mounts it. That is
+expected. It becomes `Bound` when the first PipelineRun that binds
+`pipeline-workspace` to `pipeline-pvc` starts, such as the webhook trigger in #109.
+The example `.tekton/pipelinerun.yaml` creates its own volume, so it does not
+bind this claim.
+
+The Orders route is defined in
+[k8s/openshift/route.yaml](k8s/openshift/route.yaml). It is an edge TLS route
+to the `orders` Service, and plain HTTP redirects to HTTPS. The pipeline's
+`deploy` task applies it together with the Deployment and Service. To create
+the route before the first pipeline run, apply it with the Service yourself.
+Until an Orders pod is running, the route returns `503`:
+
+```bash
+oc apply -f k8s/service.yaml -f k8s/openshift/route.yaml
+```
+
+After a pipeline run has deployed Orders, check it from outside the cluster:
+
+```bash
+ORDERS_URL="https://$(oc get route orders -o jsonpath='{.spec.host}')"
+curl -i "$ORDERS_URL/health"    # 200 OK with {"status":"OK"}
+echo "$ORDERS_URL"              # open this in a browser for the admin page
+```
+
+The PostgreSQL credentials are the development ones from the dev container. Do
+not use this project for real data.
+
+### Run the pipeline
 
 Apply the pipeline to your own OpenShift project and start it on `master`:
 
