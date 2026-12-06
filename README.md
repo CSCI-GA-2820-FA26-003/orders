@@ -277,6 +277,16 @@ in the PipelineRun; a failed scenario fails the pipeline. The trigger in #109
 only needs the example's `GIT_REPO`, `GIT_REF`, and `IMAGE` parameters; deploy
 passes its verified Route URL directly to the BDD task.
 
+Runs targeting this project share one Route. After build, `acquire-deploy-lock`
+waits for a project-scoped ConfigMap lock; the lock remains held through deploy
+and BDD, and a `finally` task releases it even when either task fails. Builds
+can still run concurrently. Do not deploy to the same Route outside this
+pipeline while a run holds the lock. If a run is forcibly deleted or cancelled
+without running its final task, inspect `oc get configmap
+orders-deploy-bdd-lock -o yaml` and the holder's PipelineRun before manually
+deleting a stale lock. Verify the deploy-and-BDD sequence with two overlapping
+PipelineRuns on the team OpenShift cluster before relying on this queue.
+
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
 (`uid`, `resourceVersion`, `creationTimestamp`, `managedFields` and `status`).
