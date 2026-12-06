@@ -33,22 +33,40 @@ NEW_ORDER = {
 }
 
 
-@given("I have created an order on the admin page")
-def step_create_order(context):
-    """Create an order on the page and remember its ID"""
+def fill_order_fields(context, details):
+    """Fill in the create form without submitting it"""
+    for field, value in details.items():
+        element = context.driver.find_element(By.ID, f"create_{field}")
+        element.clear()
+        element.send_keys(value)
+
+
+def create_order(context, details):
+    """Create an order through the page and remember its ID"""
     step_open_admin_page(context)
-    step_submit_new_order(context)
+    fill_order_fields(context, details)
+    context.driver.find_element(By.ID, "create_button").click()
     step_see_confirmation_and_id(context)
     context.order_id = context.driver.find_element(By.ID, "created_order_id").text
+
+
+@given("I have created an order on the admin page")
+def step_create_order(context):
+    """Create the default order for the scenario"""
+    create_order(context, NEW_ORDER)
+
+
+@given('I have created an order for customer "{customer_id}" with quantity "{quantity}" at "{unit_price}"')
+def step_create_list_order(context, customer_id, quantity, unit_price):
+    """Create a specific order to look for in the full list"""
+    details = {**NEW_ORDER, "customer_id": customer_id, "quantity": quantity, "unit_price": unit_price}
+    create_order(context, details)
 
 
 @when("I fill in the details for a new order")
 def step_fill_new_order(context):
     """Fill in the order and its item without submitting the form"""
-    for field, value in NEW_ORDER.items():
-        element = context.driver.find_element(By.ID, f"create_{field}")
-        element.clear()
-        element.send_keys(value)
+    fill_order_fields(context, NEW_ORDER)
 
 
 @when("I submit the details for a new order")
@@ -135,17 +153,28 @@ def step_list_orders(context):
     context.driver.find_element(By.ID, "list_button").click()
 
 
-@then("I see both order IDs and their statuses in the results")
-def step_check_list_orders(context):
-    """Find both newly created orders in their own rows"""
+def listed_order_rows(context):
+    """Read the rows after the full list has loaded"""
     wait_for_message(context, "alert-success", "Orders loaded")
     rows = context.driver.find_elements(By.CSS_SELECTOR, "#list_rows tr")
-    visible_orders = [
+    return [
         tuple(cell.text for cell in row.find_elements(By.TAG_NAME, "td"))
         for row in rows
     ]
+
+
+@then("I see both order IDs and their statuses in the results")
+def step_check_list_orders(context):
+    """Find both newly created orders in their own rows"""
+    visible_orders = [(row[0], row[2]) for row in listed_order_rows(context)]
     assert (context.first_order_id, "NEW") in visible_orders
     assert (context.second_order_id, "NEW") in visible_orders
+
+
+@then('the list shows customer "{customer_id}" and subtotal "{subtotal}" for that order')
+def step_check_customer_and_subtotal(context, customer_id, subtotal):
+    """Check the values in the row for the order this scenario created"""
+    assert (context.order_id, customer_id, "NEW", subtotal) in listed_order_rows(context)
 
 
 @given("I have opened an existing order on the admin page")
