@@ -141,6 +141,66 @@ spec:
 apiVersion: tekton.dev/v1
 kind: Task
 metadata:
+  name: orders-acquire-deploy-lock
+spec:
+  description: Queue deployment and BDD for the shared Route in this project.
+  params:
+    - name: RUN_NAME
+      type: string
+  steps:
+    - name: acquire
+      image: registry.redhat.io/openshift4/ose-cli:latest
+      env:
+        - name: RUN_NAME
+          value: $(params.RUN_NAME)
+      script: |
+        #!/bin/sh
+        set -eu
+        attempt=0
+        while [ "$attempt" -lt 360 ]; do
+          if oc create configmap orders-deploy-bdd-lock \
+            --from-literal=holder="$RUN_NAME" >/dev/null 2>/tmp/orders-lock-error; then
+            exit 0
+          fi
+          if holder=$(oc get configmap orders-deploy-bdd-lock \
+            -o jsonpath='{.data.holder}'); then
+            [ "$holder" = "$RUN_NAME" ] && exit 0
+          else
+            cat /tmp/orders-lock-error >&2
+            exit 1
+          fi
+          attempt=$((attempt + 1))
+          sleep 5
+        done
+        echo "Timed out waiting for the Orders deployment lock" >&2
+        exit 1
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-release-deploy-lock
+spec:
+  params:
+    - name: RUN_NAME
+      type: string
+  steps:
+    - name: release
+      image: registry.redhat.io/openshift4/ose-cli:latest
+      env:
+        - name: RUN_NAME
+          value: $(params.RUN_NAME)
+      script: |
+        #!/bin/sh
+        set -eu
+        holder=$(oc get configmap orders-deploy-bdd-lock --ignore-not-found \
+          -o jsonpath='{.data.holder}')
+        if [ "$holder" = "$RUN_NAME" ]; then
+          oc delete configmap orders-deploy-bdd-lock --ignore-not-found
+        fi
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
   name: orders-behave
 spec:
   description: Run browser-based BDD scenarios against the deployed Orders Route.
