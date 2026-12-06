@@ -217,7 +217,7 @@ lint, tests, build, deploy and BDD tests.
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
 | `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
-| `.tekton/tasks.yaml` | Custom tasks, including `orders-lint` and `orders-behave` |
+| `.tekton/tasks.yaml` | Custom lint, unit test, deploy, and BDD tasks |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
@@ -225,21 +225,24 @@ the `openshift-pipelines` namespace, through the cluster resolver.
 Apply the pipeline to your own OpenShift project and start it on `master`:
 
 ```bash
-oc create serviceaccount pipeline
+oc get serviceaccount pipeline || oc create serviceaccount pipeline
+oc policy add-role-to-user edit -z pipeline
 oc apply -f .tekton/tasks.yaml
 oc apply -f .tekton/pipeline.yaml
-: "${BASE_URL:?Set BASE_URL to the Orders OpenShift Route URL}"
-FS_GROUP=$(oc get namespace "$(oc project -q)" \
+PROJECT=$(oc project -q)
+FS_GROUP=$(oc get namespace "$PROJECT" \
     -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
-RUN=$(sed -e "s/FS_GROUP/$FS_GROUP/" -e "s|ROUTE_URL|$BASE_URL|" \
+RUN=$(sed -e "s/FS_GROUP/$FS_GROUP/" -e "s/ORDERS_PROJECT/$PROJECT/" \
     .tekton/pipelinerun.yaml | oc create -f - -o name)
 tkn pipelinerun logs -f "${RUN##*/}"
 ```
 
 Two Developer Sandbox details make the first run work:
 
-* Pipeline runs use the `pipeline` service account, which a new Sandbox project
-  does not have, so create it once.
+* Pipeline runs use the `pipeline` service account. It needs permission to push
+  images to the project's internal registry and apply and watch the Orders
+  Deployment, Service, and Route. The commands above grant the project
+  `edit` role. The cluster must also permit its managed Buildah task to run.
 * `git-clone` runs as a non-root user and cannot write to a new, root-owned
   volume. Setting `fsGroup` to the first group in the project's allowed range
   makes the workspace writable. A fixed value such as `65532` is rejected by the
@@ -257,14 +260,21 @@ To build another branch, tag or commit, change `GIT_REF` in
 The `clone` task reports the commit it checked out in its `COMMIT` result.
 After cloning, `lint` installs the locked development dependencies in its own
 temporary virtual environment and runs the same flake8 and pylint commands as
-CI. Any failed check fails the task and stops the pipeline. The unit test task
-can depend on `clone` independently, so it will run in parallel with `lint`.
+CI. Unit tests run in parallel with lint against a disposable PostgreSQL sidecar.
+If both pass, the OpenShift Pipelines `buildah` task pushes the image to the
+`IMAGE` repository with the PipelineRun name as its tag.
 
-Set `BASE_URL` to the full public Orders Route URL (without a trailing slash)
-before starting a run. After `deploy` succeeds, `behave` runs the scenarios in
-`features/` against that URL using Chrome and its matching driver. A failed
-scenario fails the pipeline. The trigger in #109 must pass the same `BASE_URL`
-value to its PipelineRun.
+Deploy applies the Orders Deployment and Service from `k8s/` and the TLS Route
+from `k8s/openshift/`. It uses the pushed image's digest, waits up to five minutes
+for rollout, and checks that the HTTPS route serves the Orders admin page.
+The target project needs a running `postgres` Service and a `postgres-creds`
+Secret with a `database_uri` key before the run. After a successful rollout,
+`oc get route orders` shows the route host.
+
+After deployment, `behave` runs the browser scenarios in `features/` against
+the HTTPS Route returned by the deploy task. No Route URL needs to be entered
+in the PipelineRun; a failed scenario fails the pipeline. The trigger in #109
+can use the same PipelineRun parameters as the example above.
 
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
@@ -369,12 +379,11 @@ statuses and clean up their own orders afterward. Empty-result and service-error
 scenarios simulate a single list response in the browser, then restore real
 requests. Run the tests against a test database.
 
-The **Find orders** panel loads all orders when the admin page opens. Select a
-status and click **Filter** to send `GET /api/orders?status=<status>`. **Pending (NEW)**
-uses the existing `NEW` status; it does not introduce a new API status. Choose
-**All statuses** and click **Filter**, or click **Clear filter**, to reload
-`GET /api/orders` without a status parameter. Empty results and request failures are
-shown in the panel, and a failed search clears stale results and allows a retry.
+The **Find orders** panel loads all orders when the admin page opens. Enter a
+positive integer **Customer ID**, select an **Order status**, or use both, then
+click **Filter**. **Pending (NEW)** uses the API's `NEW` status. **Clear filter**
+resets both controls and reloads all orders. The panel shows validation errors,
+request failures, and **No orders found.** when the search returns no matches.
 
 The CI build runs these Selenium scenarios against its PostgreSQL test database
 after the unit tests, using Chromium and its matching driver.
@@ -470,7 +479,8 @@ API routes below.
 
 ### Swagger documentation
 
-Open **<http://localhost:8080/apidocs>** for the interactive Swagger UI, or fetch
+Open **<http://localhost:8080/apidocs/>** for the interactive Swagger UI
+(`/apidocs` without the slash redirects there), or fetch
 `GET /api/swagger.json` for the OpenAPI 2.0 specification. Use the service's actual
 host and port when running it elsewhere. The admin page remains at `GET /`.
 

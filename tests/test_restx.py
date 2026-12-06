@@ -21,10 +21,15 @@ class TestRestx(TestCase):
 
     def test_documentation_keeps_admin_page(self):
         """It should serve Swagger UI separately from the existing admin page."""
-        response = self.client.get("/apidocs")
+        response = self.client.get("/apidocs/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/html", response.content_type)
         self.assertIn(b"swagger-ui", response.data)
+        response.close()
+
+        response = self.client.get("/apidocs")
+        self.assertEqual(response.status_code, 308)
+        self.assertTrue(response.headers["Location"].endswith("/apidocs/"))
         response.close()
 
         response = self.client.get("/")
@@ -34,7 +39,7 @@ class TestRestx(TestCase):
 
     def test_admin_page_can_be_registered_after_api(self):
         """It should reserve the homepage for Flask regardless of registration order."""
-        for doc in ("/apidocs", False):
+        for doc in ("/apidocs/", False):
             with self.subTest(doc=doc):
                 isolated_app = Flask(__name__)
                 api = OrdersApi(isolated_app, doc=doc)
@@ -47,7 +52,7 @@ class TestRestx(TestCase):
                 with isolated_app.test_request_context():
                     self.assertEqual(api.base_path, "/")
                 self.assertEqual(client.get("/swagger.json").get_json()["basePath"], "/")
-                self.assertEqual(client.get("/apidocs").status_code, 200 if doc else 404)
+                self.assertEqual(client.get("/apidocs/").status_code, 200 if doc else 404)
 
     def test_documented_operations_keep_existing_paths(self):
         """It should document every order and item operation under the shared API prefix."""

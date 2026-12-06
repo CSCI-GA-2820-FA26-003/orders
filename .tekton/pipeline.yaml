@@ -15,8 +15,8 @@ spec:
       description: The branch, tag or commit to build
       type: string
       default: master
-    - name: BASE_URL
-      description: Public OpenShift Route URL for the deployed Orders service
+    - name: IMAGE
+      description: Registry and repository for the Orders image, without a tag
       type: string
   workspaces:
     - name: pipeline-workspace
@@ -50,6 +50,44 @@ spec:
       workspaces:
         - name: source
           workspace: pipeline-workspace
+    - name: tests
+      runAfter:
+        - clone
+      taskRef:
+        name: orders-tests
+      workspaces:
+        - name: source
+          workspace: pipeline-workspace
+    - name: build
+      runAfter:
+        - lint
+        - tests
+      taskRef:
+        resolver: cluster
+        params:
+          - name: kind
+            value: task
+          - name: name
+            value: buildah
+          - name: namespace
+            value: openshift-pipelines
+      params:
+        - name: IMAGE
+          value: $(params.IMAGE):$(context.pipelineRun.name)
+      workspaces:
+        - name: source
+          workspace: pipeline-workspace
+    - name: deploy
+      runAfter:
+        - build
+      taskRef:
+        name: orders-deploy
+      params:
+        - name: IMAGE
+          value: $(tasks.build.results.IMAGE_URL)@$(tasks.build.results.IMAGE_DIGEST)
+      workspaces:
+        - name: source
+          workspace: pipeline-workspace
     - name: behave
       runAfter:
         - deploy
@@ -57,7 +95,7 @@ spec:
         name: orders-behave
       params:
         - name: BASE_URL
-          value: $(params.BASE_URL)
+          value: $(tasks.deploy.results.BASE_URL)
       workspaces:
         - name: source
           workspace: pipeline-workspace

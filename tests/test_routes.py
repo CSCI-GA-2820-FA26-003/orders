@@ -129,6 +129,26 @@ class TestOrderService(TestCase):
                 self.assertIn("customer_id", resp.get_json()["message"])
                 self.assertEqual(Order.all(), [])
 
+    def test_create_order_with_out_of_range_integer(self):
+        """It should reject oversized database integers without exposing SQL."""
+        too_large = 99999999999999
+        payloads = (
+            ({"customer_id": too_large}, "customer_id"),
+            ({"customer_id": 1, "items": [
+                {"product_id": too_large, "quantity": 1, "unit_price": "1.00"}
+            ]}, "product_id"),
+        )
+        for payload, field in payloads:
+            with self.subTest(field=field):
+                resp = self.client.post("/api/orders", json=payload)
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(resp.get_json(), {
+                    "status": status.HTTP_400_BAD_REQUEST,
+                    "error": "Bad Request",
+                    "message": f"{field} is out of range",
+                })
+                self.assertEqual(Order.all(), [])
+
     def test_create_order_with_items(self):
         """It should Create an Order containing Items"""
         payload = {
@@ -326,6 +346,27 @@ class TestOrderService(TestCase):
         found = Order.find(order_id)
         self.assertEqual(found.customer_id, 456)
         self.assertEqual(found.status, OrderStatus.SHIPPED)
+
+    def test_update_order_with_out_of_range_integer(self):
+        """It should reject oversized values without changing a stored order."""
+        order = OrderFactory(customer_id=123)
+        ItemFactory(order=order)
+        order.create()
+        original = order.serialize()
+        too_large = 99999999999999
+        payloads = (
+            ({"customer_id": too_large}, "customer_id"),
+            ({"customer_id": 123, "items": [
+                {"product_id": too_large, "quantity": 1, "unit_price": "1.00"}
+            ]}, "product_id"),
+        )
+        for payload, field in payloads:
+            with self.subTest(field=field):
+                resp = self.client.put(f"/api/orders/{order.id}", json=payload)
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(resp.get_json()["message"], f"{field} is out of range")
+                db.session.remove()
+                self.assertEqual(Order.find(order.id).serialize(), original)
 
     def test_update_missing_order(self):
         """It should return a JSON 404 when the Order does not exist"""

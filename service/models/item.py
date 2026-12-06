@@ -13,6 +13,8 @@ logger = logging.getLogger("flask.app")
 MIN_QUANTITY = 1
 MAX_QUANTITY = 999
 MAX_PRICE = Decimal("99999999.99")  # largest value that fits in Numeric(10, 2)
+MIN_INTEGER = -(2**31)
+MAX_INTEGER = 2**31 - 1  # db.Integer is a signed 32-bit PostgreSQL integer
 
 
 ######################################################################
@@ -148,9 +150,11 @@ class Item(db.Model, PersistentBase):
 #  H E L P E R   F U N C T I O N S
 ######################################################################
 def _to_int(value, field: str) -> int:
-    """Makes sure a value is a real integer (bool is not allowed)"""
+    """Validate an integer before it reaches a database integer column."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise DataValidationError(f"Invalid type for {field}: {type(value).__name__}")
+    if not MIN_INTEGER <= value <= MAX_INTEGER:
+        raise DataValidationError(f"{field} is out of range")
     return value
 
 

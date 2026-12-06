@@ -41,10 +41,10 @@ class PersistentBase:
         try:
             db.session.add(self)
             db.session.commit()
-        except Exception as e:
+        except Exception as error:
             db.session.rollback()
-            logger.error("Error creating record: %s", self)
-            raise DataValidationError(e) from e
+            logger.exception("Error creating record: %s", self)
+            raise DataValidationError("Unable to create record") from error
 
     def update(self) -> None:
         """Updates the record in the database"""
@@ -53,10 +53,10 @@ class PersistentBase:
             raise DataValidationError("Update called with empty ID field")
         try:
             db.session.commit()
-        except Exception as e:
+        except Exception as error:
             db.session.rollback()
-            logger.error("Error updating record: %s", self)
-            raise DataValidationError(e) from e
+            logger.exception("Error updating record: %s", self)
+            raise DataValidationError("Unable to update record") from error
 
     def delete(self) -> None:
         """Removes the record from the database"""
@@ -64,10 +64,10 @@ class PersistentBase:
         try:
             db.session.delete(self)
             db.session.commit()
-        except Exception as e:
+        except Exception as error:
             db.session.rollback()
-            logger.error("Error deleting record: %s", self)
-            raise DataValidationError(e) from e
+            logger.exception("Error deleting record: %s", self)
+            raise DataValidationError("Unable to delete record") from error
 
     @classmethod
     def all(cls):
