@@ -18,6 +18,10 @@ spec:
     - name: IMAGE
       description: Registry and repository for the Orders image, without a tag
       type: string
+  results:
+    - name: unit-test-line-coverage
+      description: Percentage of service lines covered by the unit tests
+      value: $(tasks.record-unit-coverage.results.percent)
   workspaces:
     - name: pipeline-workspace
       description: Shared workspace that holds the cloned source code
@@ -55,6 +59,14 @@ spec:
         - clone
       taskRef:
         name: orders-tests
+      workspaces:
+        - name: source
+          workspace: pipeline-workspace
+    - name: record-unit-coverage
+      runAfter:
+        - tests
+      taskRef:
+        name: orders-record-unit-coverage
       workspaces:
         - name: source
           workspace: pipeline-workspace
