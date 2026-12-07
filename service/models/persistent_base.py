@@ -11,6 +11,9 @@ logger = logging.getLogger("flask.app")
 # Create the SQLAlchemy object to be initialized later in init_db()
 db = SQLAlchemy()
 
+MIN_INTEGER = -(2**31)
+MAX_INTEGER = 2**31 - 1  # db.Integer is a signed 32-bit PostgreSQL integer
+
 
 class DataValidationError(Exception):
     """Used for an data validation errors when deserializing"""
@@ -79,4 +82,8 @@ class PersistentBase:
     def find(cls, by_id):
         """Finds a record by it's ID"""
         logger.info("Processing lookup for id %s ...", by_id)
+        if isinstance(by_id, int) and not MIN_INTEGER <= by_id <= MAX_INTEGER:
+            # No row can have an ID outside the column's range, and the database
+            # would reject the query instead of returning nothing.
+            return None
         return cls.query.session.get(cls, by_id)
