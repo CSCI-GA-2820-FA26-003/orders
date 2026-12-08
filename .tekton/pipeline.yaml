@@ -86,6 +86,8 @@ spec:
       params:
         - name: IMAGE
           value: $(params.IMAGE):$(context.pipelineRun.name)
+        - name: BUILD_EXTRA_ARGS
+          value: --label org.opencontainers.image.revision=$(tasks.clone.results.COMMIT)
       workspaces:
         - name: source
           workspace: pipeline-workspace
