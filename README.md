@@ -367,17 +367,37 @@ captures the clone URL, branch ref, and post-push commit SHA. The template uses
 that SHA as `GIT_REF`, so a later push cannot change which commit this run
 builds; the branch ref remains on the PipelineRun as a `git-ref` annotation.
 
-Apply the pipeline and tasks above first. On Developer Sandbox the EventListener
-uses the project's existing `pipeline` service account. The webhook manifests
-create only project-scoped RBAC; the Secret rule grants `get` only on the
-`github-webhook-secret` in that project. The listener depends on the service
-account's existing cluster-wide `get`, `list`, and `watch` permissions for
-`clusterinterceptors.triggers.tekton.dev` and
-`clustertriggerbindings.triggers.tekton.dev`. Check both with
-`oc auth can-i <verb> <resource> --as=system:serviceaccount:<project>:pipeline`
-before exposing the Route. A successful check for one resource or verb does not
-verify the others. The project must also have the PostgreSQL Service and Secret
-required by the deploy task.
+Apply the pipeline and tasks above first. The EventListener uses the project's
+`pipeline` service account. Its Triggers permissions come from the `edit` role
+granted under [Run the pipeline](#run-the-pipeline), plus the cluster-wide
+`get`, `list`, and `watch` on `clusterinterceptors` and `clustertriggerbindings`
+that Developer Sandbox already gives it. `.tekton/events/rbac.yaml` adds only a
+Role that grants `get` on the `github-webhook-secret` Secret in that project.
+
+The manifests do not bind the cluster's `tekton-triggers-eventlistener-roles`
+ClusterRole. That role still includes `create` on the removed `pipelineresources`
+type, which Sandbox users do not hold, so OpenShift rejects the binding as
+`Forbidden`.
+
+Before exposing the Route, check that the service account can read every
+Triggers resource the listener watches and can create PipelineRuns. Every line
+must say `yes`:
+
+```bash
+SA=system:serviceaccount:$(oc project -q):pipeline
+RES="eventlisteners triggers triggerbindings triggertemplates"
+RES="$RES interceptors clusterinterceptors clustertriggerbindings"
+for r in $RES; do
+  for v in get list watch; do
+    ans=$(oc auth can-i $v $r.triggers.tekton.dev --as=$SA)
+    printf '%-6s %-24s %s\n' "$v" "$r" "$ans"
+  done
+done
+oc auth can-i create pipelineruns.tekton.dev --as=$SA
+```
+
+The project must also have the PostgreSQL Service and Secret required by the
+deploy task.
 
 ```bash
 (
