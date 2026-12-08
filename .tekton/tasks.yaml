@@ -82,7 +82,40 @@ spec:
         PY
 
         pytest --pspec --cov=service --cov-fail-under=95 --disable-warnings \
-          -o cache_dir=/tmp/orders-pytest-cache
+          --cov-report=term-missing --cov-report=xml:coverage.xml -o cache_dir=/tmp/orders-pytest-cache
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: orders-record-unit-coverage
+spec:
+  results:
+    - name: percent
+      description: Unit-test line coverage as a percentage
+  workspaces:
+    - name: source
+      readOnly: true
+  steps:
+    - name: record
+      image: quay.io/rofrano/python:3.12-slim
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: RESULT_PATH
+          value: $(results.percent.path)
+      script: |
+        #!/usr/bin/env python3
+        import os
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        report = ET.parse("coverage.xml").getroot()
+        covered = int(report.attrib["lines-covered"])
+        total = int(report.attrib["lines-valid"])
+        if not 0 <= covered <= total or total == 0:
+            raise SystemExit("Invalid line counts in coverage.xml")
+        percent = f"{100 * covered / total:.2f}"
+        Path(os.environ["RESULT_PATH"]).write_text(percent, encoding="utf-8")
+        print(f"Unit-test line coverage: {percent}% ({covered}/{total})")
 ---
 apiVersion: tekton.dev/v1
 kind: Task

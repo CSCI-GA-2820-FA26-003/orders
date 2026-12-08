@@ -24,6 +24,7 @@ from flask import jsonify, request, url_for, abort
 from flask import current_app as app
 from flask_restx import Resource, fields
 from service.models import Order, Item, OrderStatus, OrderStateError
+from service.models.persistent_base import MIN_INTEGER, MAX_INTEGER
 from service.common import status
 from service.common.api import OrdersApi
 
@@ -146,10 +147,15 @@ class OrderCollection(Resource):
             try:
                 customer_id = int(customer_id)
             except ValueError:
+                if customer_id.lstrip("+-").isdigit():
+                    # Python refuses to convert more than 4300 digits
+                    abort(status.HTTP_400_BAD_REQUEST, description="customer_id is out of range")
                 abort(
                     status.HTTP_400_BAD_REQUEST,
                     description=f"customer_id must be an integer, not [{customer_id}]",
                 )
+            if not MIN_INTEGER <= customer_id <= MAX_INTEGER:
+                abort(status.HTTP_400_BAD_REQUEST, description="customer_id is out of range")
             app.logger.info("Filtering orders by customer_id: %s", customer_id)
 
         status_value = request.args.get("status")

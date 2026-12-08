@@ -6,15 +6,13 @@ An Item is a single line of an Order: a product, how many, and at what price
 
 import logging
 from decimal import Decimal, InvalidOperation
-from .persistent_base import db, PersistentBase, DataValidationError
+from .persistent_base import db, PersistentBase, DataValidationError, MIN_INTEGER, MAX_INTEGER
 
 logger = logging.getLogger("flask.app")
 
 MIN_QUANTITY = 1
 MAX_QUANTITY = 999
 MAX_PRICE = Decimal("99999999.99")  # largest value that fits in Numeric(10, 2)
-MIN_INTEGER = -(2**31)
-MAX_INTEGER = 2**31 - 1  # db.Integer is a signed 32-bit PostgreSQL integer
 
 
 ######################################################################
