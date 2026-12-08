@@ -301,10 +301,10 @@ builds; the branch ref remains on the PipelineRun as a `git-ref` annotation.
 Apply the pipeline and tasks above first. A cluster administrator must apply
 the cluster-scoped RBAC in `rbac.yaml`; a project-only user cannot create its
 `ClusterRole` or `ClusterRoleBinding`. This RBAC limits cluster-wide access to
-reading interceptor definitions and grants webhook-secret access only within
-the Orders project. The listener account is separate from the `pipeline` task
-account. The project must already have the PostgreSQL Service and Secret
-required by the deploy task.
+reading cluster interceptors and cluster trigger bindings, and grants webhook
+Secret access only within the Orders project. The listener account is separate
+from the `pipeline` task account. The project must already have the PostgreSQL
+Service and Secret required by the deploy task.
 
 ```bash
 PROJECT=$(oc project -q)
