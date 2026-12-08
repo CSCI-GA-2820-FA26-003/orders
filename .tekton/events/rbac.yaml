@@ -1,50 +1,14 @@
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: orders-trigger
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: orders-trigger-eventlistener
 subjects:
   - kind: ServiceAccount
-    name: orders-trigger
+    name: pipeline
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: tekton-triggers-eventlistener-roles
----
-# The listener starts a ClusterTriggerBinding informer even when the Trigger
-# uses a namespaced binding. Grant cluster-scoped reads for discovery without
-# granting cluster-wide Secret access.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: orders-trigger-interceptors-ORDERS_PROJECT
-rules:
-  - apiGroups:
-      - triggers.tekton.dev
-    resources:
-      - clusterinterceptors
-      - clustertriggerbindings
-    verbs:
-      - get
-      - list
-      - watch
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: orders-trigger-interceptors-ORDERS_PROJECT
-subjects:
-  - kind: ServiceAccount
-    name: orders-trigger
-    namespace: ORDERS_PROJECT
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: orders-trigger-interceptors-ORDERS_PROJECT
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -66,7 +30,7 @@ metadata:
   name: orders-trigger-webhook-secret
 subjects:
   - kind: ServiceAccount
-    name: orders-trigger
+    name: pipeline
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

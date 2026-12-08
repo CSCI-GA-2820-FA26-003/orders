@@ -3,6 +3,6 @@ kind: EventListener
 metadata:
   name: orders-listener
 spec:
-  serviceAccountName: orders-trigger
+  serviceAccountName: pipeline
   triggers:
     - triggerRef: orders-master-push

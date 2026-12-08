@@ -253,7 +253,7 @@ Two Developer Sandbox details make the first run work:
 Each run creates its own volume from `volumeClaimTemplate`, so overlapping runs
 do not share a checkout, while the tasks inside one run still do. The trigger
 uses the same workspace binding. A run's volume is deleted together
-with the run, so remove old runs with `tkn pipelinerun delete --keep 2`.
+with the run; see the cleanup step below before enabling the webhook.
 
 To build another branch, tag or commit, change `GIT_REF` in
 `.tekton/pipelinerun.yaml` before creating the run.
@@ -298,37 +298,58 @@ captures the clone URL, branch ref, and post-push commit SHA. The template uses
 that SHA as `GIT_REF`, so a later push cannot change which commit this run
 builds; the branch ref remains on the PipelineRun as a `git-ref` annotation.
 
-Apply the pipeline and tasks above first. A cluster administrator must apply
-the cluster-scoped RBAC in `rbac.yaml`; a project-only user cannot create its
-`ClusterRole` or `ClusterRoleBinding`. This RBAC limits cluster-wide access to
-reading cluster interceptors and cluster trigger bindings, and grants webhook
-Secret access only within the Orders project. The listener account is separate
-from the `pipeline` task account. The project must already have the PostgreSQL
-Service and Secret required by the deploy task.
+Apply the pipeline and tasks above first. On Developer Sandbox the EventListener
+uses the project's existing `pipeline` service account. The webhook manifests
+create only project-scoped RBAC; the Secret rule grants `get` only on the
+`github-webhook-secret` in that project. The listener depends on the service
+account's existing cluster-wide `get`, `list`, and `watch` permissions for
+`clusterinterceptors.triggers.tekton.dev` and
+`clustertriggerbindings.triggers.tekton.dev`. Check both with
+`oc auth can-i <verb> <resource> --as=system:serviceaccount:<project>:pipeline`
+before exposing the Route. A successful check for one resource or verb does not
+verify the others. The project must also have the PostgreSQL Service and Secret
+required by the deploy task.
 
 ```bash
-PROJECT=$(oc project -q)
-FS_GROUP=$(oc get namespace "$PROJECT" \
-    -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
-test -n "$PROJECT" && test -n "$FS_GROUP"
-sed "s/ORDERS_PROJECT/$PROJECT/g" .tekton/events/rbac.yaml | oc apply -f -
+(
+    set -euo pipefail
+    PROJECT=ethan-h-xu-dev  # Change this if deploying to another project.
+    oc -n "$PROJECT" get serviceaccount pipeline
+    FS_GROUP=$(oc get namespace "$PROJECT" \
+        -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}' | cut -d/ -f1)
+    : "${FS_GROUP:?No supplemental group found for the OpenShift project}"
+    oc -n "$PROJECT" apply -f .tekton/events/rbac.yaml
 
-# Enter a random shared secret; configure the identical value in GitHub.
-read -r -s -p 'Webhook secret: ' WEBHOOK_SECRET; echo
-printf '%s' "$WEBHOOK_SECRET" | oc create secret generic github-webhook-secret \
-    --from-file=secretToken=/dev/stdin --dry-run=client -o yaml | oc apply -f -
+    # Enter a random shared secret; configure the identical value in GitHub.
+    read -r -s -p 'Webhook secret: ' WEBHOOK_SECRET
+    echo
+    : "${WEBHOOK_SECRET:?Webhook secret must not be empty}"
+    printf '%s' "$WEBHOOK_SECRET" | oc -n "$PROJECT" create secret generic github-webhook-secret \
+        --from-file=secretToken=/dev/stdin --dry-run=client -o yaml | oc -n "$PROJECT" apply -f -
+    unset WEBHOOK_SECRET
 
-oc apply -f .tekton/events/trigger_binding.yaml
-sed -e "s/FS_GROUP/$FS_GROUP/g" -e "s/ORDERS_PROJECT/$PROJECT/g" \
-    .tekton/events/trigger_template.yaml | oc apply -f -
-oc apply -f .tekton/events/trigger.yaml
-oc apply -f .tekton/events/event_listener.yaml
-oc wait --for=condition=Ready eventlistener/orders-listener --timeout=120s
-oc rollout status deployment/el-orders-listener --timeout=120s
-oc apply -f .tekton/events/route.yaml
-oc get route orders-listener -o jsonpath='https://{.spec.host}/'
-echo
+    oc -n "$PROJECT" apply -f .tekton/events/trigger_binding.yaml
+    sed -e "s/FS_GROUP/$FS_GROUP/g" -e "s/ORDERS_PROJECT/$PROJECT/g" \
+        .tekton/events/trigger_template.yaml | oc -n "$PROJECT" apply -f -
+    oc -n "$PROJECT" apply -f .tekton/events/trigger.yaml
+    oc -n "$PROJECT" apply -f .tekton/events/event_listener.yaml
+    oc -n "$PROJECT" rollout status deployment/el-orders-listener --timeout=120s
+    oc -n "$PROJECT" wait --for=condition=Ready eventlistener/orders-listener --timeout=120s
+    oc -n "$PROJECT" apply -f .tekton/events/route.yaml
+    oc -n "$PROJECT" get route orders-listener -o jsonpath='https://{.spec.host}/'
+    echo
+)
 ```
+
+If the listener does not become ready, inspect its logs for `Forbidden` errors
+with `oc -n <project> logs deployment/el-orders-listener --all-containers=true`.
+
+Before enabling the webhook, check PVC usage and project quota with
+`oc -n <project> get pvc,resourcequota`. Each run requests a 500 MiB PVC.
+Prune finished Orders runs with
+`tkn pipelinerun delete -n <project> --pipeline cd-pipeline --keep 2 --ignore-running`
+and confirm there is room for the next run. Repeat after webhook runs finish
+unless automatic pruning is configured for the project.
 
 The repository Admin should open **Settings → Webhooks → Add webhook** for
 `CSCI-GA-2820-FA26-003/orders`, set the displayed HTTPS route as Payload URL,
@@ -336,8 +357,7 @@ choose `application/json`, enter the same webhook secret, select **Just the push
 event**, and keep it active. GitHub sends pushes from every branch; the listener
 rejects all but `master`. The cluster owner and repository Admin can be
 different people. If no teammate has repository Admin access, request it from
-the instructor before this step. Clear the shell variable after entering it:
-`unset WEBHOOK_SECRET`.
+the instructor before this step.
 
 To prove the acceptance criteria, merge a real PR into `master` **after** the
 webhook is active. Check the webhook's GitHub Recent Deliveries for a successful
@@ -348,6 +368,11 @@ parameter must equal the merge commit SHA. The logs from
 lock acquisition, deploy, then behave, with lock release in the final task.
 The first GitHub `ping` delivery must not create a run. The filter also rejects
 pushes to other branches and pushes that delete `master`.
+
+Test two overlapping runs on the team cluster before enabling unattended
+deployments. The deploy lock prevents simultaneous deploys, but does not
+guarantee commit order, and a waiter gives up after about 30 minutes. Until
+superseded commits are skipped, let one run finish before merging the next PR.
 
 To add your task, apply the current files, build your task in the OpenShift
 Pipeline UI or in YAML, then export the pipeline YAML without runtime metadata
