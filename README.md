@@ -216,11 +216,77 @@ lint, tests, build, deploy and BDD tests.
 |------|---------|
 | `.tekton/pipeline.yaml` | The `cd-pipeline` definition |
 | `.tekton/pipelinerun.yaml` | An example run that gets its own workspace volume |
-| `.tekton/workspace.yaml` | The `pipeline-pvc` claim, not used by the example run |
+| `.tekton/workspace.yaml` | The `pipeline-pvc` claim from the course template, not used by any run |
 | `.tekton/tasks.yaml` | Custom lint, unit test, deploy, and BDD tasks |
 
 The `clone` task uses the `git-clone` task that OpenShift Pipelines provides in
 the `openshift-pipelines` namespace, through the cluster resolver.
+
+### Prepare the OpenShift project
+
+One teammate owns the team's OpenShift cluster. The GitHub webhook and the
+public Orders route both point to it. To set up the same thing on your own
+cluster, such as a Red Hat Developer Sandbox, do these steps once per project.
+
+Log in with the token from the console's **Copy login command** menu, then
+select the project that the pipeline deploys to:
+
+```bash
+oc login --token=<token> --server=<api-url>
+oc project <project>
+```
+
+Deploy PostgreSQL from [k8s/postgres/](k8s/postgres/). This creates the
+`postgres-creds` Secret, the headless `postgres` Service, and a one-replica
+StatefulSet with a 1Gi volume. The Orders Deployment reads its `DATABASE_URI`
+from the Secret and waits for this Service before it starts:
+
+```bash
+oc apply -f k8s/postgres/
+oc rollout status statefulset/postgres --timeout=5m
+oc exec postgres-0 -- pg_isready -U postgres -d orders
+```
+
+`pg_isready` reports `accepting connections` when the database is up. OpenShift
+runs the container with a random user ID. This works because `PGDATA` points to
+a subdirectory of the volume, which the project's `fsGroup` makes writable.
+
+Create the `pipeline-pvc` workspace claim from the course template:
+
+```bash
+oc apply -f .tekton/workspace.yaml
+oc get pvc pipeline-pvc
+```
+
+No pipeline run uses this claim. The example `.tekton/pipelinerun.yaml` and the
+webhook trigger in #109 both get a new volume for each run from
+`volumeClaimTemplate`, as described under [Run the pipeline](#run-the-pipeline).
+On clusters whose storage class uses `WaitForFirstConsumer` (the Developer
+Sandbox does), an unused claim stays `Pending`. That is expected.
+
+The Orders route is defined in
+[k8s/openshift/route.yaml](k8s/openshift/route.yaml). It is an edge TLS route
+to the `orders` Service, and plain HTTP redirects to HTTPS. The pipeline's
+`deploy` task applies it together with the Deployment and Service. To create
+the route before the first pipeline run, apply it with the Service yourself.
+Until an Orders pod is running, the route returns `503`:
+
+```bash
+oc apply -f k8s/service.yaml -f k8s/openshift/route.yaml
+```
+
+After a pipeline run has deployed Orders, check it from outside the cluster:
+
+```bash
+ORDERS_URL="https://$(oc get route orders -o jsonpath='{.spec.host}')"
+curl -i "$ORDERS_URL/health"    # 200 OK with {"status":"OK"}
+echo "$ORDERS_URL"              # open this in a browser for the admin page
+```
+
+The PostgreSQL credentials are the development ones from the dev container. Do
+not use this project for real data.
+
+### Run the pipeline
 
 Apply the pipeline to your own OpenShift project and start it on `master`:
 
@@ -251,8 +317,11 @@ Two Developer Sandbox details make the first run work:
 
 Each run creates its own volume from `volumeClaimTemplate`, so overlapping runs
 do not share a checkout, while the tasks inside one run still do. The trigger in
-#109 should use the same workspace binding. A run's volume is deleted together
-with the run, so remove old runs with `tkn pipelinerun delete --keep 2`.
+#109 should bind `pipeline-workspace` with the same `volumeClaimTemplate`, not
+`pipeline-pvc`. The `clone` task sets `DELETE_EXISTING`, so two pushes close
+together on one shared claim would delete each other's checkout. A run's volume
+is deleted together with the run, so remove old runs with
+`tkn pipelinerun delete --keep 2`.
 
 To build another branch, tag or commit, change `GIT_REF` in
 `.tekton/pipelinerun.yaml` before creating the run.
