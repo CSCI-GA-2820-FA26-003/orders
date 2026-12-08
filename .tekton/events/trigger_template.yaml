@@ -1,0 +1,42 @@
+# Substitute FS_GROUP and ORDERS_PROJECT using the README commands before applying.
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: orders-push-template
+spec:
+  params:
+    - name: git-repo-url
+    - name: git-ref
+    - name: git-revision
+  resourcetemplates:
+    - apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        generateName: cd-pipeline-push-
+        annotations:
+          git-ref: $(tt.params.git-ref)
+      spec:
+        pipelineRef:
+          name: cd-pipeline
+        params:
+          - name: GIT_REPO
+            value: $(tt.params.git-repo-url)
+          - name: GIT_REF
+            value: $(tt.params.git-revision)
+          - name: IMAGE
+            value: image-registry.openshift-image-registry.svc:5000/ORDERS_PROJECT/orders
+        taskRunTemplate:
+          serviceAccountName: pipeline
+          podTemplate:
+            securityContext:
+              fsGroup: FS_GROUP
+        workspaces:
+          - name: pipeline-workspace
+            volumeClaimTemplate:
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 500Mi
+                volumeMode: Filesystem
