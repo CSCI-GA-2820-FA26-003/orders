@@ -332,7 +332,9 @@ After cloning, `lint` installs the locked development dependencies in its own
 temporary virtual environment and runs the same flake8 and pylint commands as
 CI. Unit tests run in parallel with lint against a disposable PostgreSQL sidecar.
 If both pass, the OpenShift Pipelines `buildah` task pushes the image to the
-`IMAGE` repository with the PipelineRun name as its tag.
+`IMAGE` repository with the PipelineRun name as its tag. The image carries an
+`org.opencontainers.image.revision` label with the cloned commit, so
+`skopeo inspect` or `oc image info` shows which commit it was built from.
 
 Deploy applies the Orders Deployment and Service from `k8s/` and the TLS Route
 from `k8s/openshift/`. It uses the pushed image's digest, waits up to five minutes
