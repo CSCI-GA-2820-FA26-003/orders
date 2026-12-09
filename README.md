@@ -6,6 +6,7 @@
 [![codecov](https://codecov.io/gh/CSCI-GA-2820-FA26-003/orders/graph/badge.svg?branch=master)](https://codecov.io/gh/CSCI-GA-2820-FA26-003/orders)
 
 A RESTful microservice for managing customer **Orders** and the **Items** that belong to them.
+Created for NYU DevOps and Agile Methodologies 003/4 Fall 2026.
 
 ## Overview
 
